@@ -3,12 +3,12 @@ import hashlib
 import json
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 
 import duckdb
 import geoparquet_lod
 import pytest
 
+from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
 from ocr.historic import storm_events
 
@@ -313,10 +313,9 @@ def test_write_local_raises_when_two_files_hold_one_report(tmp_path):
         storm_events.write_local(paths, tmp_path / 'out')
 
 
-def test_read_mirror_copies_a_mirrored_file_and_digests_it(tmp_path, monkeypatch):
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path / 'store'))
+def test_read_mirror_copies_a_mirrored_file_and_digests_it(tmp_path, local_root):
     name = details_name(2019, 20260323)
-    mirrored = tmp_path / 'store' / storm_events.raw_key(name)
+    mirrored = local_root / storm_events.raw_key(name)
     mirrored.parent.mkdir(parents=True)
     mirrored.write_bytes(b'gzipped reports')
 
@@ -382,9 +381,7 @@ def test_main_builds_from_each_years_newest_file_and_mirrors_after_the_build(
     monkeypatch.setattr(storm_events, 'write_local', write_local)
     monkeypatch.setattr(storm_events.obstore, 'head', head)
     monkeypatch.setattr(storm_events.obstore, 'put', lambda store, key, path: log.append(key))
-    monkeypatch.setattr(
-        storm_events, 'StorageConfig', lambda: SimpleNamespace(object_store=lambda: None)
-    )
+    monkeypatch.setattr(StorageConfig, 'object_store', lambda self: None)
 
     if build_fails:
         with pytest.raises(RuntimeError, match=message):

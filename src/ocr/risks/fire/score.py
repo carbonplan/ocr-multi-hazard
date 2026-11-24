@@ -16,7 +16,7 @@ import xproj  # noqa: F401 - registers .proj accessor
 from icechunk.xarray import to_icechunk
 from topozarr import attach_geozarr_metadata, recommend_encoding
 
-from ocr.config import OutputPaths, StorageConfig
+from ocr.config import OutputPaths, StorageConfig, open_store
 
 if TYPE_CHECKING:
     from ocr.risks.fire.grid import ChunkingConfig
@@ -92,8 +92,7 @@ def write_region(out: OutputPaths, region_id: str) -> None:
     grid = _grid()
     y_slice, x_slice = grid.region_id_to_latlon_slices(region_id=region_id)
     ds = calculate_wind_adjusted_risk(y_slice=y_slice, x_slice=x_slice).chunk(grid.chunks)
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(out.store))
-    session = repo.writable_session('main')
+    session = open_store(out).writable_session('main')
     to_icechunk(ds, session, group='0', region='auto')
     # region_id in commit metadata, not parsed from the message; icechunk 2.x keeps both in one
     # repo info file, so resume is one read. Contended commits rebase (up to 1000 tries); a real

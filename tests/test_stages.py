@@ -14,7 +14,7 @@ from geoparquet_lod import validate
 from pydantic import ValidationError
 
 from ocr import stages
-from ocr.config import OutputPaths, Risk
+from ocr.config import OutputPaths, Risk, StorageConfig
 from ocr.duck import duckdb_connect
 from ocr.geoparquet import bbox_sql
 from ocr.regions import RegionLevel
@@ -30,22 +30,16 @@ BLOCKS = {
 
 
 @pytest.fixture
-def inputs(tmp_path: Path) -> dict[str, Path]:
+def inputs(tmp_path: Path, overture_source) -> dict[str, Path]:
     rng = np.random.default_rng(3)
     n = 3000
     x = -105.4 + rng.random(n) * 0.3
     y = 39.9 + rng.random(n) * 0.2
     boxes = shapely.box(x, y, x + 1e-4, y + 1e-4)
-    p = {'source': tmp_path / 'source.parquet', 'blocks': tmp_path / 'blocks.parquet'}
-    rows = ', '.join(f"('b{i}', '{g.wkt}')" for i, g in enumerate(boxes))
+    source = overture_source({f'b{i}': g for i, g in enumerate(boxes)})
+    p = {'source': source, 'blocks': tmp_path / 'blocks.parquet'}
     blocks = ', '.join(f"('{k}', ST_MakeEnvelope{v})" for k, v in BLOCKS.items())
     with duckdb_connect() as con:
-        con.sql(f"""
-            COPY (SELECT id, geometry, {bbox_sql('geometry')} AS bbox FROM (
-                SELECT id, ST_SetCRS(ST_GeomFromText(wkt), 'OGC:CRS84') AS geometry
-                FROM (VALUES {rows}) t(id, wkt)))
-            TO '{p['source']}' (FORMAT parquet)
-        """)
         con.sql(f"""
             COPY (SELECT GEOID, geometry, {bbox_sql('geometry')} AS bbox
                   FROM (VALUES {blocks}) t(GEOID, geometry))
@@ -75,13 +69,10 @@ def _ds() -> xr.Dataset:
 OUT = OutputPaths(Risk.FIRE, 'v2.0.0')
 
 
-def test_write_buildings_then_regions(
-    inputs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / 'store'
+def test_write_buildings_then_regions(inputs, local_root: Path) -> None:
+    root = local_root
     (root / RegionLevel.BLOCK.key).parent.mkdir(parents=True)
     shutil.copy(inputs['blocks'], root / RegionLevel.BLOCK.key)
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(root))
 
     write_buildings(
         _ds(),
@@ -122,13 +113,10 @@ def test_write_buildings_then_regions(
         assert {'rps_2011_mean', 'rps_2011_median', 'rps_2011_hist'} <= set(schema.names)
 
 
-def test_bbox_subsets_buildings_and_regions(
-    inputs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / 'store'
+def test_bbox_subsets_buildings_and_regions(inputs, local_root: Path) -> None:
+    root = local_root
     (root / RegionLevel.BLOCK.key).parent.mkdir(parents=True)
     shutil.copy(inputs['blocks'], root / RegionLevel.BLOCK.key)
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(root))
 
     west = (-105.4, 39.9, -105.25, 40.1)  # the two western blocks
     write_buildings(
@@ -158,12 +146,11 @@ def test_positive_excludes_nan_and_null() -> None:
         assert con.sql(sql).fetchall() == [(1,)]
 
 
-def test_preflight_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
+def test_preflight_inputs(local_root: Path) -> None:
     out, flood = OutputPaths(Risk.FLOOD, 'v2.0.0'), RISKS[Risk.FLOOD]
     for level in RegionLevel:
-        (tmp_path / level.key).parent.mkdir(parents=True)
-        (tmp_path / level.key).touch()
+        (local_root / level.key).parent.mkdir(parents=True)
+        (local_root / level.key).touch()
     problems = stages.preflight(['pyramid', 'buildings'], flood, out)
     assert len(problems) == 2 and problems[0].endswith('run score first')
     assert stages.preflight(['score', 'pyramid', 'buildings'], flood, out) == []
@@ -171,14 +158,13 @@ def test_preflight_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     # A risk without score has its store written by its ETL.
     etl = dataclasses.replace(flood, score=None)
     assert stages.preflight(['buildings'], etl, out)[0].endswith('run the flood ETL first')
-    (tmp_path / out.store).mkdir(parents=True)
-    (tmp_path / out.store / 'repo').touch()
+    (local_root / out.store).mkdir(parents=True)
+    (local_root / out.store / 'repo').touch()
     assert stages.preflight(['buildings', 'regions'], flood, out) == []
     assert stages.preflight(['buildings', 'regions'], etl, out) == []
 
 
-def test_preflight_unimplemented(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
+def test_preflight_unimplemented(local_root: Path) -> None:
     out = OutputPaths(Risk.HURRICANE, 'v2.0.0')
     problems = stages.preflight(['score', 'pyramid'], RISKS[Risk.HURRICANE], out)
     assert problems == [
@@ -187,11 +173,10 @@ def test_preflight_unimplemented(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ]
 
 
-def test_preflight_tiger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
+def test_preflight_tiger(local_root: Path) -> None:
     out, flood = OutputPaths(Risk.FLOOD, 'v2.0.0'), RISKS[Risk.FLOOD]
-    (tmp_path / out.store).mkdir(parents=True)
-    (tmp_path / out.store / 'repo').touch()
+    (local_root / out.store).mkdir(parents=True)
+    (local_root / out.store / 'repo').touch()
     # The store exists and buildings writes the buildings file, so only TIGER is missing.
     problems = stages.preflight(['buildings', 'regions'], flood, out)
     assert len(problems) == 1 + len(RegionLevel) and 'regions-etl' in problems[0]
@@ -202,20 +187,9 @@ def test_preflight_tiger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     ]
 
 
-def test_delete_prefix_local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
-    for key in ('a/b/x', 'a/b/c/y', 'a/bc/z'):
-        (tmp_path / key).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / key).touch()
-    stages._delete_prefix('a/b')
-    assert sorted(str(f.relative_to(tmp_path)) for f in tmp_path.rglob('*') if f.is_file()) == [
-        'a/bc/z'
-    ]
-
-
 def test_score_overwrite_deletes_store(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted, scored = [], MagicMock()
-    monkeypatch.setattr(stages, '_delete_prefix', deleted.append)
+    monkeypatch.setattr(StorageConfig, 'delete_prefix', deleted.append)
     monkeypatch.delenv(stages.TASK_INPUT, raising=False)
     monkeypatch.setattr(stages, '_drop_pyramid', lambda out: None)  # no store here
     out = OutputPaths(Risk.FLOOD, 'v2.0.0')
@@ -229,7 +203,7 @@ def test_score_overwrite_deletes_store(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_score_without_parts_is_one_call(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted, scored, dropped = [], MagicMock(), MagicMock()
-    monkeypatch.setattr(stages, '_delete_prefix', deleted.append)
+    monkeypatch.setattr(StorageConfig, 'delete_prefix', deleted.append)
     monkeypatch.setattr(stages, '_drop_pyramid', dropped)
     out = OutputPaths(Risk.FLOOD, 'v2.0.0')
     spec = dataclasses.replace(RISKS[Risk.FLOOD], score=scored)
@@ -244,7 +218,7 @@ def test_score_overwrite_with_subset_raises_before_deleting(
 ) -> None:
     # A subset with overwrite would delete every other region.
     deleted = MagicMock()
-    monkeypatch.setattr(stages, '_delete_prefix', deleted)
+    monkeypatch.setattr(StorageConfig, 'delete_prefix', deleted)
     spec = dataclasses.replace(RISKS[Risk.FIRE], score_parts=MagicMock())
     with pytest.raises(ValueError, match='region_ids'):
         stages.plan_score(spec, OutputPaths(Risk.FIRE, 'v2.0.0'), True, region_ids=['y14_x5'])
@@ -254,7 +228,7 @@ def test_score_overwrite_with_subset_raises_before_deleting(
 def test_score_task_writes_its_part(monkeypatch: pytest.MonkeyPatch) -> None:
     # A Coiled task never plans or deletes, even if passed overwrite.
     scored, planned = MagicMock(), MagicMock()
-    monkeypatch.setattr(stages, '_delete_prefix', planned)
+    monkeypatch.setattr(StorageConfig, 'delete_prefix', planned)
     monkeypatch.setenv(stages.TASK_INPUT, 'y14_x5')
     out = OutputPaths(Risk.FLOOD, 'v2.0.0')
     spec = dataclasses.replace(RISKS[Risk.FLOOD], score=scored, score_parts=planned)
@@ -265,7 +239,7 @@ def test_score_task_writes_its_part(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_regions_overwrite_deletes_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted, written = [], MagicMock()
-    monkeypatch.setattr(stages, '_delete_prefix', deleted.append)
+    monkeypatch.setattr(StorageConfig, 'delete_prefix', deleted.append)
     monkeypatch.setattr(stages, 'write_regions', written)
     out = OutputPaths(Risk.FLOOD, 'v2.0.0')
     stages.regions(RISKS[Risk.FLOOD], out, overwrite=False)
@@ -316,9 +290,7 @@ def test_buildings_bbox_kwarg() -> None:
 
 
 @pytest.mark.parametrize('risk', list(Risk))
-def test_pipeline_from_store(
-    risk: Risk, inputs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_pipeline_from_store(risk: Risk, inputs, local_root: Path) -> None:
     # Every stage, through the CLI on local storage, from a hand-written store.icechunk:
     # checks each stage reads what the previous one wrote (the hand-off Coiled jobs rely on), with
     # real preflight. Each risk's etl, which writes that store, has its own test.
@@ -328,12 +300,10 @@ def test_pipeline_from_store(
     from typer.testing import CliRunner
 
     from ocr import cli
-    from ocr.config import StorageConfig
 
-    root = tmp_path / 'store'
+    root = local_root
     (root / RegionLevel.BLOCK.key).parent.mkdir(parents=True)
     shutil.copy(inputs['blocks'], root / RegionLevel.BLOCK.key)
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(root))
     spec, out = RISKS[risk], OutputPaths(risk, 'v2.0.0')
 
     # A 512x512 grid over the blocks in the risk's store CRS, one variable per hist column.

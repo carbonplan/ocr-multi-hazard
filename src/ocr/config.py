@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import icechunk
+import obstore
 import pydantic_settings
 from obstore.auth.boto3 import Boto3CredentialProvider
 from obstore.store import LocalStore, S3Store
@@ -61,6 +62,28 @@ class StorageConfig(pydantic_settings.BaseSettings):
             return icechunk.local_filesystem_storage(str(self.local_root / prefix))
         return icechunk.s3_storage(bucket=self.bucket, prefix=prefix, region=self.region)
 
+    def exists(self, key: str) -> bool:
+        """Whether the object `key` exists. A prefix is not an object."""
+        try:
+            obstore.head(self.object_store(), key)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def delete_prefix(self, prefix: str, chunk: int = 20_000) -> None:
+        """Delete every object under `prefix`. obstore sends S3 DeleteObjects of 1000 keys, 20 at a
+        time, and retries (`object_store` config); chunks only give progress output.
+        """
+        _check_prefix(prefix)  # '' and '/' list the whole bucket
+        store = self.object_store()
+        paths = [m['path'] for batch in obstore.list(store, prefix=prefix) for m in batch]
+        for i in range(0, len(paths), chunk):
+            obstore.delete(store, paths[i : i + chunk])
+            done = min(i + chunk, len(paths))
+            print(f'\rdeleting {prefix}: {done}/{len(paths)}', end='', flush=True)
+        if paths:
+            print()
+
 
 class Risk(StrEnum):
     FIRE = 'fire'
@@ -90,7 +113,7 @@ class OutputPaths:
     """Bucket-relative output keys for one risk version. Resolve with StorageConfig.uri / icechunk_storage.
 
     >>> cfg, out = StorageConfig(), OutputPaths(Risk.FLOOD, 'v2.0.0')
-    >>> repo = icechunk.Repository.open(cfg.icechunk_storage(out.store))
+    >>> repo = open_store(out)
     >>> write_geoparquet(tbl, cfg.uri(out.buildings))
     """
 
@@ -116,3 +139,8 @@ class OutputPaths:
     def regions(self) -> str:
         """Prefix for region files (nation, states, per-state counties/tracts/blocks)."""
         return f'{self.root}/vector/regions'
+
+
+def open_store(out: OutputPaths) -> icechunk.Repository:
+    """The existing icechunk repo at `out.store`; raises if there is none."""
+    return icechunk.Repository.open(StorageConfig().icechunk_storage(out.store))

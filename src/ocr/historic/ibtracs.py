@@ -35,13 +35,9 @@ Cite Knapp et al. (2010), doi:10.1175/2009BAMS2755.1, and Gahtan et al. (2024), 
 run: pixi run historic-ibtracs [--overwrite]
 """
 
-import hashlib
 import tempfile
-import urllib.request
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
-from email.utils import parsedate_to_datetime
-from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 import duckdb
@@ -51,7 +47,8 @@ import typer
 from ocr.buildings import CONUS
 from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
-from ocr.geoparquet import bbox_sql, kv_metadata, write_relation
+from ocr.geoparquet import bbox_sql, write_relation
+from ocr.historic import built_from_sha256, download, mirror, ocr_version, source_date
 
 ZIP_NAME = 'IBTrACS.since1980.list.v04r01.lines.zip'
 URL = (
@@ -70,8 +67,6 @@ FIRST_SEASON = 2004
 # Hours on the same storm within which a segment without radii takes the nearest recorded one.
 NEAREST_HOURS = 6
 ZSTD_LEVEL = 9
-# pyproject.toml [tool.setuptools_scm] fallback_version: what a build without repository metadata reports.
-SCM_FALLBACK_VERSION = '999'
 
 
 def key_for(day: date) -> str:
@@ -81,13 +76,6 @@ def key_for(day: date) -> str:
 def raw_key(day: date, sha256: str) -> str:
     """Content-addressed, so two different zips published on one date get two mirrors, never one replaced."""
     return f'input/historic/ibtracs/{day:%Y%m%d}/raw/{sha256[:16]}/{ZIP_NAME}'
-
-
-def source_date(last_modified: str | None, *, today: date | None = None) -> date:
-    """The HTTP Last-Modified header's date (in UTC), or `today` when the header is missing."""
-    if not last_modified:
-        return today or datetime.now(UTC).date()
-    return parsedate_to_datetime(last_modified).astimezone(UTC).date()
 
 
 def source_metadata(
@@ -102,11 +90,6 @@ def source_metadata(
         'ibtracs_attribution': ATTRIBUTION,
         'ibtracs_license': LICENSE,
     }
-
-
-def ocr_version() -> str:
-    version = importlib_metadata.version('ocr')
-    return f'unknown ({version})' if version == SCM_FALLBACK_VERSION else version
 
 
 def processing_metadata() -> dict[str, str]:
@@ -215,38 +198,6 @@ def write_local(
     return out
 
 
-def download(url: str, dest: Path) -> tuple[str, str | None]:
-    """Stream `url` to `dest`; returns its sha256 and Last-Modified header (None if absent)."""
-    digest = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=300) as resp, dest.open('wb') as f:
-        last_modified = resp.headers.get('Last-Modified')
-        while chunk := resp.read(1 << 20):
-            digest.update(chunk)
-            f.write(chunk)
-    return digest.hexdigest(), last_modified
-
-
-def exists(key: str) -> bool:
-    try:
-        obstore.head(StorageConfig().object_store(), key)
-    except FileNotFoundError:
-        return False
-    return True
-
-
-def mirror(zip_path: Path, key: str) -> None:
-    """Upload the raw zip to `key` unless it is already there. Mirrors are never overwritten."""
-    if not exists(key):
-        obstore.put(StorageConfig().object_store(), key, zip_path)
-        typer.echo(f'mirrored {key}')
-
-
-def built_from_sha256(key: str) -> str | None:
-    """The source zip's sha256 recorded in the output at `key` (reads only the parquet footer)."""
-    with duckdb_connect() as con:
-        return kv_metadata(con, StorageConfig().uri(key)).get('ibtracs_sha256')
-
-
 def main(overwrite: bool = typer.Option(False, '--overwrite')) -> None:
     # TMPDIR, else the system temp dir; on Coiled pass --env TMPDIR=/scratch (VM disk, not overlay /tmp).
     with tempfile.TemporaryDirectory() as tmp:
@@ -254,9 +205,9 @@ def main(overwrite: bool = typer.Option(False, '--overwrite')) -> None:
         sha256, last_modified = download(URL, zip_path)
         day = source_date(last_modified)
         key, raw = key_for(day), raw_key(day, sha256)
-        if exists(key) and not overwrite:
+        if StorageConfig().exists(key) and not overwrite:
             # The output must point at the bytes it was built from, so backfill only from the same zip.
-            if built_from_sha256(key) == sha256:
+            if built_from_sha256(key, 'ibtracs_sha256') == sha256:
                 mirror(zip_path, raw)
             else:
                 typer.echo(

@@ -23,7 +23,6 @@ import obstore
 import pyarrow as pa
 import typer
 from obstore.store import HTTPStore
-from upath import UPath
 
 from ocr.config import TIGER_VINTAGE, StorageConfig
 from ocr.duck import duckdb_connect
@@ -122,14 +121,6 @@ def nation_sql(states: str) -> str:
     """
 
 
-def exists(key: str) -> bool:
-    try:
-        obstore.head(StorageConfig().object_store(), key)
-    except FileNotFoundError:
-        return False
-    return True
-
-
 def main(
     level: list[RegionLevel] = typer.Option(list(RegionLevel), '--level'),
     overwrite: bool = typer.Option(False, '--overwrite'),
@@ -137,13 +128,13 @@ def main(
     # RegionLevel lists NATION first, but nation is dissolved from the states written here,
     # so go finest to coarsest.
     for lvl in [lvl for lvl in reversed(RegionLevel) if lvl in level]:
-        if exists(lvl.key) and not overwrite:
+        if StorageConfig().exists(lvl.key) and not overwrite:
             typer.echo(f'skip {lvl}: {lvl.uri} exists; pass --overwrite')
             continue
         # s3_write adds AWS creds, which nation needs to read the states back from S3.
         with (
             tempfile.TemporaryDirectory() as tmp,
-            duckdb_connect(s3_write=UPath(lvl.uri).protocol == 's3') as con,
+            duckdb_connect(s3_write=lvl.uri.startswith('s3://')) as con,
         ):
             if lvl is RegionLevel.NATION:
                 rows = con.sql(nation_sql(RegionLevel.STATE.uri)).to_arrow_reader()

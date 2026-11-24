@@ -1,11 +1,10 @@
-import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 
 import pyarrow.parquet as pq
 import pytest
 
+from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
 from ocr.historic import ibtracs
 
@@ -146,20 +145,8 @@ def test_output_key_dated_from_last_modified_else_today(subtests):
 
 
 @pytest.fixture
-def shapefile_zip(con, tmp_path):
-    shp_dir = tmp_path / 'shp'
-    shp_dir.mkdir()
-    con.sql(
-        f"""
-        COPY (SELECT * FROM src) TO '{shp_dir}/{ibtracs.SHAPEFILE}'
-        (FORMAT GDAL, DRIVER 'ESRI Shapefile')
-        """
-    )
-    zip_path = tmp_path / ibtracs.ZIP_NAME
-    with zipfile.ZipFile(zip_path, 'w') as z:
-        for f in shp_dir.iterdir():
-            z.write(f, f.name)
-    return zip_path
+def shapefile_zip(con, zip_shapefile):
+    return zip_shapefile(con, ibtracs.SHAPEFILE, ibtracs.ZIP_NAME)
 
 
 def test_write_local_builds_geoparquet_sorted_by_storm_from_zipped_shapefile(
@@ -227,12 +214,12 @@ def test_main_mirrors_zip_after_build_and_never_overwrites_mirror(
 
     monkeypatch.setattr(ibtracs, 'download', download)
     monkeypatch.setattr(ibtracs, 'write_local', write_local)
-    monkeypatch.setattr(ibtracs, 'built_from_sha256', lambda key: built_sha)
+    monkeypatch.setattr(
+        ibtracs, 'built_from_sha256', lambda key, field: {'ibtracs_sha256': built_sha}[field]
+    )
     monkeypatch.setattr(ibtracs.obstore, 'head', head)
     monkeypatch.setattr(ibtracs.obstore, 'put', lambda store, key, path: log.append(key))
-    monkeypatch.setattr(
-        ibtracs, 'StorageConfig', lambda: SimpleNamespace(object_store=lambda: None)
-    )
+    monkeypatch.setattr(StorageConfig, 'object_store', lambda self: None)
 
     if build_fails:
         with pytest.raises(RuntimeError, match='boom'):

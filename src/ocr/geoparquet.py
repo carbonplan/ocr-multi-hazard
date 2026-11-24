@@ -4,7 +4,6 @@ from pathlib import Path
 
 import duckdb
 import pyarrow as pa
-from upath import UPath
 
 from ocr.duck import duckdb_connect
 
@@ -15,14 +14,13 @@ def write_geoparquet(
     """Save `tbl` as GeoParquet (local path or s3://), keeping its metadata. A reader streams.
     `zstd_level` compresses with zstd at that level; DuckDB's default otherwise."""
     meta = {k.decode(): v.decode() for k, v in (tbl.schema.metadata or {}).items()}
-    upath = UPath(out)
-    local = upath.protocol in ('', 'file')
+    local = not str(out).startswith('s3://')
     # Local writes go to .tmp then rename, so a killed run never leaves a partial file at `out`.
     # S3 needs no tmp: a multipart upload only appears once complete.
-    dest = Path(f'{upath.path}.tmp') if local else out
+    dest = Path(f'{out}.tmp') if local else out
     if local:
         dest.parent.mkdir(parents=True, exist_ok=True)
-    with duckdb_connect(s3_write=upath.protocol == 's3') as con:
+    with duckdb_connect(s3_write=not local) as con:
         con.register('tbl', tbl)
         # KV_METADATA needs a non-empty STRUCT; {} binds as a MAP and errors.
         kv = ', KV_METADATA $meta' if meta else ''
@@ -32,7 +30,7 @@ def write_geoparquet(
             {'out': str(dest)} | ({'meta': meta} if meta else {}),
         )
     if local:
-        dest.replace(upath.path)
+        dest.replace(out)
 
 
 def write_relation(

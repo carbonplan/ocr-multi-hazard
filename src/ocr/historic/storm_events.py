@@ -25,7 +25,6 @@ import tempfile
 import urllib.request
 from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime
-from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 import duckdb
@@ -37,6 +36,7 @@ from ocr.buildings import CONUS
 from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
 from ocr.geoparquet import bbox_sql, write_relation
+from ocr.historic import ocr_version
 
 INDEX = 'https://www.ncei.noaa.gov/pub/data/swdi/stormevents/csvfiles/'
 # A details file's year, then its creation stamp.
@@ -52,7 +52,6 @@ ZOOMS = list(range(11))
 THINNING = geoparquet_lod.density_budget()
 # Fields copied into the overviews for styling and filtering; the web reads the rest from the rows.
 CARRY = ['year', 'type']
-SCM_FALLBACK_VERSION = '999'
 
 
 def latest_files(index: str) -> dict[int, str]:
@@ -89,12 +88,6 @@ def source_metadata(sha256: Mapping[str, str], *, retrieved: date) -> dict[str, 
         'storm_events_attribution': ATTRIBUTION,
         'storm_events_license': LICENSE,
     }
-
-
-def ocr_version() -> str:
-    """The ocr version, whose commit also pins geoparquet-lod in pyproject.toml."""
-    version = importlib_metadata.version('ocr')
-    return f'unknown ({version})' if version == SCM_FALLBACK_VERSION else version
 
 
 def processing_metadata() -> dict[str, str]:
@@ -227,27 +220,19 @@ def read_mirror(name: str, dest: Path) -> str:
     return save(obstore.get(StorageConfig().object_store(), raw_key(name)).stream(), dest)
 
 
-def exists(key: str) -> bool:
-    try:
-        obstore.head(StorageConfig().object_store(), key)
-    except FileNotFoundError:
-        return False
-    return True
-
-
 def main(overwrite: bool = typer.Option(False, '--overwrite')) -> None:
     names = list(latest_files(fetch_index()).values())
     if not names:
         raise ValueError(f'{INDEX} lists no details files')
     key = key_for(source_date(names))
-    if exists(key) and not overwrite:
+    if StorageConfig().exists(key) and not overwrite:
         typer.echo(f'skip: {key} exists; pass --overwrite')
         return
     # TMPDIR, else the system temp dir; on Coiled pass --env TMPDIR=/scratch (VM disk, not overlay /tmp).
     with tempfile.TemporaryDirectory() as tmp:
         raw = Path(tmp) / 'raw'
         raw.mkdir()
-        mirrored = {name for name in names if exists(raw_key(name))}
+        mirrored = {name for name in names if StorageConfig().exists(raw_key(name))}
         sha256 = {
             name: (read_mirror if name in mirrored else download)(name, raw / name)
             for name in names

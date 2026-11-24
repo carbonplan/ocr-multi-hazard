@@ -9,14 +9,13 @@ from inspect import signature
 from pathlib import Path
 from typing import Any, get_type_hints
 
-import icechunk
 import obstore
 import xarray as xr
 from pydantic import BaseModel, ConfigDict, create_model
 from topozarr import create_pyramid
 
 from ocr.buildings import CONUS, PointSamplingStrategy, sample_buildings
-from ocr.config import OutputPaths, Risk, StorageConfig
+from ocr.config import OutputPaths, Risk, StorageConfig, open_store
 from ocr.lod import write_buildings_lod
 from ocr.multiscales import drop_levels, write_multiscales
 from ocr.regions import RegionLevel
@@ -168,26 +167,9 @@ def write_regions(
             stats.unlink()
 
 
-def _exists(store: obstore.store.ObjectStore, key: str) -> bool:
+def _exists(cfg: StorageConfig, key: str) -> bool:
     # list matches whole path segments, so a file's own key lists nothing: head it first.
-    try:
-        obstore.head(store, key)
-        return True
-    except FileNotFoundError:
-        return any(obstore.list(store, prefix=key, chunk_size=1))
-
-
-def _delete_prefix(prefix: str, chunk: int = 20_000) -> None:
-    """Delete every object under `prefix`. obstore sends S3 DeleteObjects of 1000 keys, 20 at a
-    time, and retries (`object_store` config); chunks only give progress output.
-    """
-    store = StorageConfig().object_store()
-    paths = [m['path'] for batch in obstore.list(store, prefix=prefix) for m in batch]
-    for i in range(0, len(paths), chunk):
-        obstore.delete(store, paths[i : i + chunk])
-        print(f'\rdeleting {prefix}: {min(i + chunk, len(paths))}/{len(paths)}', end='', flush=True)
-    if paths:
-        print()
+    return cfg.exists(key) or any(obstore.list(cfg.object_store(), prefix=key, chunk_size=1))
 
 
 # Stages take (spec, out, overwrite, **util kwargs). Storage is the hand-off: each reads what an
@@ -207,14 +189,14 @@ def plan_score(spec: RiskSpec, out: OutputPaths, overwrite: bool, **kw: Any) -> 
         # Overwrite deletes the whole store; a subset would leave every other region NaN.
         raise ValueError('--overwrite deletes every region; drop region_ids or --overwrite')
     if overwrite:
-        _delete_prefix(out.store)
+        StorageConfig().delete_prefix(out.store)
     if todo := spec.score_parts(out, **kw):
         _drop_pyramid(out)
     return todo
 
 
 def _drop_pyramid(out: OutputPaths) -> None:
-    session = _store(out).writable_session('main')
+    session = open_store(out).writable_session('main')
     drop_levels(session)
     if session.has_uncommitted_changes:  # no levels: no commit
         session.commit('drop pyramid levels: score writes new parts')
@@ -224,7 +206,7 @@ def score(spec: RiskSpec, out: OutputPaths, overwrite: bool, **kw: Any) -> None:
     fn = score_fn(spec)
     if spec.score_parts is None:
         if overwrite:
-            _delete_prefix(out.store)
+            StorageConfig().delete_prefix(out.store)
         fn(out, **kw)
         return
     # A Coiled task writes its one part; the driver planned (and overwrote) already.
@@ -236,22 +218,18 @@ def score(spec: RiskSpec, out: OutputPaths, overwrite: bool, **kw: Any) -> None:
         fn(out, part)
 
 
-def _store(out: OutputPaths) -> icechunk.Repository:
-    return icechunk.Repository.open(StorageConfig().icechunk_storage(out.store))
-
-
 def pyramid(spec: RiskSpec, out: OutputPaths, overwrite: bool, **kw: Any) -> None:
     # A rerun with the same settings replaces the levels; overwrite drops them first, base kept.
     assert spec.crs is not None
     if 'levels' not in kw and 'factors' not in kw:
         kw['levels'] = 'auto'  # create_pyramid requires one of them
     derived = {name: _load(fn) for name, fn in spec.derived.items()}
-    write_multiscales(_store(out), spec.crs, overwrite=overwrite, derived=derived, **kw)
+    write_multiscales(open_store(out), spec.crs, overwrite=overwrite, derived=derived, **kw)
 
 
 def buildings(spec: RiskSpec, out: OutputPaths, overwrite: bool, **kw: Any) -> None:
     # One file, replaced by obstore.put; overwrite unused.
-    session = _store(out).readonly_session('main')
+    session = open_store(out).readonly_session('main')
     ds = xr.open_zarr(session.store, group='0', consolidated=False, chunks=None)
     write_buildings(ds, out, **kw)
 
@@ -261,7 +239,7 @@ def regions(spec: RiskSpec, out: OutputPaths, overwrite: bool, **kw: Any) -> Non
     # (a bbox run writes fewer); levels not run are kept. nation/states are single files, so no-ops.
     if overwrite:
         for level in kw.get('levels', tuple(RegionLevel)):
-            _delete_prefix(f'{out.regions}/{level}')
+            StorageConfig().delete_prefix(f'{out.regions}/{level}')
     # ponytail: all levels in one job; fan out per TIGER level if the CONUS timing runs need it.
     write_regions(out, **kw)
 
@@ -286,7 +264,6 @@ def preflight(
     `kwargs`: per stage, the kwargs it was given.
     """
     cfg = StorageConfig()
-    store = cfg.object_store()
     store_writer = 'score' if spec.score else f'the {out.risk} ETL'
     implemented = {'score': spec.score, 'pyramid': spec.crs}
     reads = {  # stage -> (input key, what writes it)
@@ -305,12 +282,12 @@ def preflight(
             continue
         if s in reads:
             key, writer = reads[s]
-            if writer not in stages and not _exists(store, key):
+            if writer not in stages and not _exists(cfg, key):
                 problems.append(f'{s} needs {writer} output at {cfg.uri(key)}: run {writer} first')
         problems += [
             f'{s} needs TIGER {level} at {level.uri}: run pixi run regions-etl'
             for level in map(RegionLevel, tiger.get(s, ()))
-            if not _exists(store, level.key)
+            if not _exists(cfg, level.key)
         ]
     return problems
 
