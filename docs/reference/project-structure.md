@@ -106,7 +106,6 @@ Infrastructure for ingesting and processing input datasets:
 - **`base.py`** - Abstract base classes for dataset processors
 - **`storage.py`** - Storage utilities for managing dataset files
 - **`tensor/`** - Tensor (raster) dataset ingestion modules
-- **`vector/`** - Vector (GeoParquet) dataset ingestion modules
 
 ---
 

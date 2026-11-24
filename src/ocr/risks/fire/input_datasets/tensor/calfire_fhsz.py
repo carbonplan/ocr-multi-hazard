@@ -22,7 +22,6 @@ class CalfireFHSZProcessor(BaseDatasetProcessor):
     COILED_WORKER_VM = 'm8g.2xlarge'
     COILED_SCHEDULER_VM = 'm8g.2xlarge'
 
-    CHUNK_SIZES = {'y': 6000, 'x': 4500}
     REPROJECTED_CHUNK_SIZES = {'latitude': 6000, 'longitude': 4500}
     TIFF_URL = 's3://carbonplan-ocr/input/fire-risk/tensor/calfire-fhsz/calfire-risk-raster.tif'
 

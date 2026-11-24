@@ -1,5 +1,4 @@
 import os
-import shutil
 import typing
 
 import upath
@@ -101,30 +100,8 @@ class XarraySnapshotExtension(SingleFileSnapshotExtension):
         serialized_data: typing.Any,
         snapshot_data: typing.Any,
     ) -> bool:
-        """Check if serialized data matches snapshot using approximate comparison.
-
-        Uses assert_allclose instead of assert_equal to handle platform-specific
-        numerical differences from OpenCV and scipy operations between macOS and Linux.
-        """
-        if snapshot_data is None:
-            return False
-        try:
-            # Compute both datasets to ensure all lazy operations are materialized
-            serialized = serialized_data.compute()
-            snapshot = snapshot_data.compute()
-
-            # Use allclose for numerical tolerance (handles float32 precision + platform differences)
-            # rtol=1e-6 and atol=1e-8 are reasonable for float32 with accumulated operations
-            xr.testing.assert_allclose(serialized, snapshot, rtol=1e-6, atol=1e-8)
-            return True
-        except (AssertionError, TypeError):
-            # TypeError can occur if data types don't match (e.g., string vs numeric)
-            # Fall back to exact comparison for non-numeric data
-            try:
-                xr.testing.assert_equal(serialized_data.compute(), snapshot_data.compute())
-                return True
-            except AssertionError:
-                return False
+        """Approximate match; see `_mismatch`."""
+        return snapshot_data is not None and _mismatch(serialized_data, snapshot_data) is None
 
     def read_snapshot_data_from_location(
         self, *, snapshot_location: str, snapshot_name: str, session_id: str
@@ -142,17 +119,8 @@ class XarraySnapshotExtension(SingleFileSnapshotExtension):
         data = next(iter(snapshot_collection)).data
 
         snapshot_path = upath.UPath(filepath)
-
-        # Remove existing zarr if it exists
         if snapshot_path.exists():
-            # For S3/remote paths, use upath's filesystem
-            if str(snapshot_path).startswith('s3://'):
-                fs = snapshot_path.fs
-                if fs.exists(str(snapshot_path)):
-                    fs.rm(str(snapshot_path), recursive=True)
-            else:
-                # Use standard shutil for local paths
-                shutil.rmtree(snapshot_path)
+            snapshot_path.fs.rm(snapshot_path.path, recursive=True)
 
         if isinstance(data, xr.Dataset):
             data.to_zarr(str(snapshot_path), mode='w')
@@ -161,28 +129,33 @@ class XarraySnapshotExtension(SingleFileSnapshotExtension):
         self, serialized_data: typing.Any, snapshot_data: typing.Any
     ) -> typing.Iterator[str]:
         """Generate diff lines for test output."""
-        try:
-            # Try approximate comparison first
-            serialized = serialized_data.compute()
-            snapshot = snapshot_data.compute()
-            xr.testing.assert_allclose(serialized, snapshot, rtol=1e-6, atol=1e-8)
+        error = _mismatch(serialized_data, snapshot_data)
+        if error is None:
             return iter([])
-        except (AssertionError, TypeError) as e:
-            # Provide detailed diff including both approximate and exact comparison attempts
-            diff_output = [
-                'Snapshot comparison failed (using rtol=1e-6, atol=1e-8 for numerical tolerance)',
-                '-------------------------------',
-                'Snapshot:',
-            ] + str(snapshot_data).split('\n')
+        sep = '-------------------------------'
+        return iter(
+            [f'Snapshot comparison failed (rtol={RTOL}, atol={ATOL})', sep, 'Snapshot:']
+            + str(snapshot_data).split('\n')
+            + [sep, 'Serialized:']
+            + str(serialized_data).split('\n')
+            + [sep, 'Error:']
+            + str(error).split('\n')
+        )
 
-            diff_output += [
-                '-------------------------------',
-                'Serialized:',
-            ] + str(serialized_data).split('\n')
 
-            diff_output += [
-                '-------------------------------',
-                'Error:',
-            ] + str(e).split('\n')
+# float32 tolerance; absorbs OpenCV/scipy differences between macOS and Linux.
+RTOL = 1e-6
+ATOL = 1e-8
 
-            return iter(diff_output)
+
+def _mismatch(serialized: xr.Dataset, snapshot: xr.Dataset) -> AssertionError | None:
+    """Return the comparison error, or None on match. Non-numeric data is compared exactly."""
+    serialized, snapshot = serialized.compute(), snapshot.compute()
+    try:
+        try:
+            xr.testing.assert_allclose(serialized, snapshot, rtol=RTOL, atol=ATOL)
+        except TypeError:
+            xr.testing.assert_equal(serialized, snapshot)
+    except AssertionError as error:
+        return error
+    return None

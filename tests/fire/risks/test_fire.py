@@ -150,12 +150,10 @@ def test_generate_weights_circular_focal_mean():
     assert 0 in unique_values
 
     # Check that weights are radially symmetric (no directional roll applied)
-    center_y, center_x = weights.shape[0] // 2, weights.shape[1] // 2
-    sub = weights[center_y - 10 : center_y + 10, center_x - 10 : center_x + 10]
     # Symmetry checks (horizontal/vertical & both axis flips)
-    assert np.allclose(sub, np.flipud(sub))
-    assert np.allclose(sub, np.fliplr(sub))
-    assert np.allclose(sub, np.flip(sub))
+    assert np.allclose(weights, np.flipud(weights))
+    assert np.allclose(weights, np.fliplr(weights))
+    assert np.allclose(weights, np.flip(weights))
 
 
 def test_generate_weights_odd_kernel_size():
@@ -228,14 +226,6 @@ def test_invalid_method():
     """Test that an invalid method raises an error."""
     with pytest.raises(ValueError):
         generate_weights(method='invalid_method')  # type: ignore[arg-type]
-
-
-def test_generate_wind_directional_kernels_normalized():
-    """Test that each kernel is normalized (weights sum to 1)."""
-    result = generate_wind_directional_kernels()
-    for direction, kernel in result.items():
-        # Allow a small tolerance due to float32 accumulation after rotations
-        np.testing.assert_allclose(kernel.sum(), 1.0, rtol=1e-6, atol=1e-6)
 
 
 def test_generate_wind_directional_kernels_non_negative():

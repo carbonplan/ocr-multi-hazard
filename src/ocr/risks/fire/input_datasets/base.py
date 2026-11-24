@@ -25,9 +25,6 @@ class InputDatasetConfig(pydantic_settings.BaseSettings):
     temp_dir: Path | None = pydantic.Field(
         default=None, description='Temporary directory for downloads. Uses system temp if None'
     )
-    chunk_size: int = pydantic.Field(
-        default=8192, description='Chunk size in bytes for streaming downloads'
-    )
     debug: bool = pydantic.Field(default=False, description='Enable debug logging')
 
     model_config = {'env_prefix': 'ocr_input_dataset_', 'case_sensitive': False}

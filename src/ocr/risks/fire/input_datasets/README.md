@@ -28,7 +28,6 @@ ocr-ingest run-all <dataset>            # Execute
 - **Base Classes**: `BaseDatasetProcessor`, `InputDatasetConfig`
 - **Storage Utilities**: `IcechunkWriter`, `S3Uploader`
 - **Tensor Datasets**: USFS fire risk data (scott-et-al-2024, riley-et-al-2025, dillon-et-al-2023)
-- **Vector Datasets**: Overture Maps, Census TIGER/Line
 
 ## Developer Guide
 
@@ -71,7 +70,7 @@ See the [full documentation](../../docs/how-to/input-dataset-ingestion.md) for:
 
 ### Adding a New Dataset
 
-1. **Create a processor class** in `src/ocr/risks/fire/input_datasets/tensor/` or `src/ocr/risks/fire/input_datasets/vector/`:
+1. **Create a processor class** in `src/ocr/risks/fire/input_datasets/tensor/`:
 
 ```python
 from ocr.risks.fire.input_datasets.base import BaseDatasetProcessor, InputDatasetConfig
@@ -139,12 +138,12 @@ def _process_chunk(
 3. **Register in CLI** (`src/ocr/risks/fire/input_datasets/cli.py`):
 
 ```python
-from ocr.risks.fire.input_datasets.vector.my_dataset import MyDatasetProcessor
+from ocr.risks.fire.input_datasets.tensor.my_dataset import MyDatasetProcessor
 
 DATASET_REGISTRY = {
     'my-dataset': {
         'processor_class': MyDatasetProcessor,
-        'type': 'vector',
+        'type': 'tensor',
         'description': 'Brief description matching processor',
     },
 }
@@ -152,4 +151,4 @@ DATASET_REGISTRY = {
 
 4. **Add dataset-specific CLI options** (if needed):
 
-For custom parameters like `--overture-data-type`, update both `process` and `run_all` commands in `cli.py`.
+For custom parameters, update both `process` and `run_all` commands in `cli.py`.

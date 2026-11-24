@@ -52,7 +52,7 @@ Vector data are building footprints, administrative boundaries, and other GIS ve
 ### Overture buildings
 
 - Source: [Overture Maps Foundation buildings dataset](../reference/data-sources.md#overture-maps-foundation-buildings-dataset)
-- Ingested subset for CONUS in `src/ocr/risks/fire/input_datasets/vector/overture.py`
+- CONUS subset (release 2025-09-24.0) used by the v1.1.0 release. Current pipelines read Overture directly in `ocr.buildings`.
 
 ```python
 conus_buildings = catalog.get_dataset('conus-overture-buildings')
