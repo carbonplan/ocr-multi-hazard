@@ -2,7 +2,7 @@
 
 from typing import Literal, get_args
 
-STORE = 'hurricane/chaz.icechunk'  # under the input prefix
+STORE = 'hurricane/meiler-et-al-2026/wind-hazard.icechunk'  # under the input prefix
 Metric = Literal['return_periods', 'exceedance_intensity']
 METRICS: tuple[Metric, ...] = get_args(Metric)
 Rep = Literal['points', 'raster']

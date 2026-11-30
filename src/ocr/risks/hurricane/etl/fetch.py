@@ -1,4 +1,4 @@
-"""Raw CHAZ netCDF transfer into input/hurricane/raw/chaz/ (bytes unchanged; encoding happens in chaz.py).
+"""Raw CHAZ netCDF transfer into input/hurricane/raw/meiler-et-al-2026/ (bytes unchanged; encoding happens in chaz.py).
 
 Dataset: "Global coastal wind hazard maps from the CHAZ tropical cyclone model",
 doi:10.5061/dryad.qfttdz0vz (CC0). Ported from carbonplan/ocr branch Shane98c/chaz (fetch_chaz.py).
@@ -28,7 +28,7 @@ from obstore.store import HTTPStore
 from ocr.config import INPUT_PREFIX, StorageConfig
 from ocr.risks.hurricane.config import METRICS, Metric
 
-RAW_PREFIX = f'{INPUT_PREFIX}/hurricane/raw/chaz'
+RAW_PREFIX = f'{INPUT_PREFIX}/hurricane/raw/meiler-et-al-2026'
 EXPLORE_PREFIX = 'ocr-explore/CHAZ'
 
 # Dryad file ids for dataset version 408938 (doi:10.5061/dryad.qfttdz0vz).

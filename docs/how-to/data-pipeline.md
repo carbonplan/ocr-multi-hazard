@@ -4,7 +4,7 @@ Each risk runs as an ordered list of stages: `score`, `pyramid`, `buildings`, `r
 
 Fire runs `score`, `pyramid`, `buildings` and `regions` (`pixi run fire-all`).
 
-Hurricane has an input ETL only (no stages yet). It reads the raw CHAZ netCDFs and writes `input/hurricane/chaz.icechunk`, one group per metric and representation. The groups all commit to one repo, so they run one after another:
+Hurricane has an input ETL only (no stages yet). It reads the raw CHAZ netCDFs and writes `input/hurricane/meiler-et-al-2026/wind-hazard.icechunk`, one group per metric and representation. The groups all commit to one repo, so they run one after another:
 
 ```bash
 pixi run hurricane-all                                  # copy raw netCDFs, then build all 7 groups into input/

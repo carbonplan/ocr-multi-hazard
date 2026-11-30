@@ -1,6 +1,6 @@
 """Input data ETL for CHAZ tropical-cyclone wind hazard (Meiler et al. 2026, doi:10.5061/dryad.qfttdz0vz).
 
-Builds input/hurricane/chaz.icechunk from the raw CHAZ netCDFs (fetch.RAW_PREFIX). Each metric and
+Builds input/hurricane/meiler-et-al-2026/wind-hazard.icechunk from the raw CHAZ netCDFs (fetch.RAW_PREFIX). Each metric and
 representation becomes one group: a cube over (scenario, period, variant, gcm, lat, lon) with one
 float32 variable per band, EPSG:4326. A missing raw file stays NaN, so every GCM keeps its slot.
 Ported from carbonplan/ocr branch Shane98c/chaz (chaz_matrix.py).
