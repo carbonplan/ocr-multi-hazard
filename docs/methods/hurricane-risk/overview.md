@@ -48,8 +48,8 @@ Where things stand:
   `coefficient_meanstd.nc`, `observed_data.nc`, our ERA5-built normalization, or the output of
   `getMeanStd.py` itself for ERA5. Against IBTrACS, `observed_data.nc` improves some measures and worsens
   others, and it lowers US hurricane landfalls to 0.45 of observed. Our runs keep
-  `coefficient_meanstd.nc` until this is settled. It is the first of our questions for the CHAZ
-  team.
+  `coefficient_meanstd.nc` until this is settled. It is one of our main questions for the
+  CHAZ team.
 - **Next.** Settle which normalization to use, then turn the tracks into wind fields (step 5).
 
 ## Approach
@@ -146,7 +146,7 @@ and with IBTrACS's winds thinned to CHAZ's 12-hour form, and compares the counts
 landfall records.
 
 [tracks.ipynb](tracks.ipynb) compares our ERA5 run with the defaults against IBTrACS and against an
-ERA5 track set the CHAZ team shared with us, which is not public, and tests `--steering diagonal`,
+ERA5 track set the CHAZ team shared with us (we use the first 10 of its 40 files), and tests `--steering diagonal`,
 `--land separate` and `--normalization training`. Status below gives what it finds.
 [intensity.ipynb](intensity.ipynb) compares the land and intensity options with IBTrACS around the
 globe.
@@ -335,9 +335,12 @@ Open:
   ERA5's monthly minimum and positive SD with its monthly maximum. In UKESM, corrected shear is
   negative in cells holding 3.6–5.6% of TCGI-CRH ([cmip.ipynb](cmip.ipynb), section 1), so the
   choice can move the index; follow the public code.
-- **Questions for the CHAZ team.** The ERA5 tracks they shared are dated June 2024 and differ from
-  the run behind Meiler et al.'s published wind fields.
-  - Which normalization file or values the June 2024 ERA5 set used, and which you recommend for
+- **Questions for the CHAZ team.** The ERA5 track files they shared are dated June 2024, which
+  may not be when the tracks were made. We don't know whether all 40 files come from the same run,
+  or whether they are the tracks behind Meiler et al.'s published wind fields.
+  - Whether all 40 files come from one run with the same settings, when it was made, and whether
+    Meiler et al.'s wind fields or John et al.'s (2026) tests used it.
+  - Which normalization file or values the shared ERA5 set used, and which you recommend for
     ERA5 runs today. With the tutorial's `coefficient_meanstd.nc`, our run makes 1.34 times that
     set's US hurricane landfalls. With `observed_data.nc`, or with our ERA5-built normalization
     (adapted from `getMeanStd.py`), it makes about as many as that set, so landfall counts don't show
@@ -350,7 +353,7 @@ Open:
     30 kt, standard deviation 70 kt) matches neither our ERA5 along the tracks (76 and 44 with our
     adaptation of the script) nor `observed_data.nc` (85 and 44). The script reads five basin track
     files; the tutorial has three, without `bt_atl.nc` and `bt_sh.nc`.
-  - Which PI field, units, mask and averaging produced `PIWspd` in the June 2024 ERA5 files, and
+  - Which PI field, units, mask and averaging produced `PIWspd` in the shared ERA5 files, and
     whether the intensity model read those values. We checked one file, for 2017 only. Its values
     are labelled m/s but match ours in knots. Near land they are generally higher than our average
     within 500 km of the storm, which is what our intensity model reads. Our PI fields and the
@@ -361,7 +364,7 @@ Open:
     checked, some tracks continue into January, up to a month past the end of the year. Our code and
     the tutorial notebooks stop tracks when the year ends; the track loops in `CHAZvBeta` don't. Its
     predictor code reads the forcing of the year the storm formed.
-  - What else produced the June 2024 ERA5 set: the code version, the TCGI (coefficients, CRH or SD,
+  - What else produced the shared ERA5 set: the code version, the TCGI (coefficients, CRH or SD,
     shear level), the intensity coefficients, the stored errors the intensity model draws from, the
     land term, the steering covariance and the seeding ratio. With `observed_data.nc` our run brings more storms to 34 kt and keeps
     more hurricane time at high latitudes than that set.

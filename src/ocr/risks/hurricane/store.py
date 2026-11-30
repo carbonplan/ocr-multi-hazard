@@ -50,7 +50,7 @@ MANIFEST = 'manifest.json'
 SYNC = '.sync'
 PUBLISHED_TRACKS = os.environ.get(
     'CHAZ_PUBLISHED_TRACKS', 's3://carbonplan-ocr/ocr-explore/CHAZ/tracks/ERA5'
-)  # the ten ERA5 track files Meiler shared, Sept 2026
+)  # the 40 ERA5 track files the CHAZ team shared, Sept 2026
 FRAGMENTS = 'manifests'
 
 SOURCES = {

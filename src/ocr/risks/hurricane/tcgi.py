@@ -369,7 +369,7 @@ def seeds(monthly_tcgi: np.ndarray, ratio: float) -> np.ndarray:
 
 
 def published_counts(years: list[int]) -> pd.DataFrame:
-    """Storms per year in each of the ten published ERA5 track files (Meiler, shared Sept 2026).
+    """Storms per year in the first ten ERA5 track files the CHAZ team shared (Sept 2026).
     These are the storms CHAZ kept, not its seeds, so counts differ between files where the seed
     counts cannot."""
     import s3fs
