@@ -49,6 +49,8 @@ jobs:
                   pixi list --environment dev
 
             - name: Run tests
+              env:
+                  PYTEST_XDIST_AUTO_NUM_WORKERS: 2 # caps the task's `-n auto`
               run: |
                   pixi run --environment dev tests
 
