@@ -13,8 +13,8 @@ For each source, one row per year (1981-2019) of counts, summed over the source'
   - North Atlantic tropical storms and their peaks, US landfalls on the Atlantic and Gulf coasts
     (in all, and at 64 kt by coastal region) and on the Pacific coast, by landfall.storm_rows
 
-A source is IBTrACS (USA_WIND, one member), the CHAZ team's ERA5 track set ('chaz-team', 10
-files of 40 members), or one of our ERA5 runs (10 realizations of 40 members). A storm belongs to
+A source is IBTrACS (USA_WIND, one member), the CHAZ team's ERA5 track set (team.NAME, every file,
+of 40 members each), or one of our ERA5 runs (10 realizations of 40 members). A storm belongs to
 the calendar year of its first record: its CHAZ file's year, IBTrACS's first synoptic record, so
 Southern Hemisphere seasons split as CHAZ's do. `members` is the member count of each year, so a
 rate is a count over members.
@@ -25,7 +25,7 @@ IBTrACS)| over SCORED (or SCORED_OFFSHORE, the same with landfalls counted at th
 crossing and last offshore wind), over the metrics `eligible` keeps; `bootstrap` resamples whole
 years, the same years for every source.
 
-    python -m ocr.risks.hurricane.validate task --source <run name | ibtracs | chaz-team>
+    python -m ocr.risks.hurricane.validate task --source <run name | ibtracs | chaz-team-40-files>
     python -m ocr.risks.hurricane.validate launch --runs <run name>,<run name>,...
 """
 
@@ -39,7 +39,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from ocr.risks.hurricane import batch, landfall, store
+from ocr.risks.hurricane import batch, landfall, store, team
 
 YEARS = landfall.YEARS
 OUT = 'validation/chaz/validate'
@@ -295,9 +295,7 @@ def _run_file(job: tuple[str, int, int]) -> list[dict]:
 
 
 def _team_file(i: int) -> list[dict]:
-    with store.s3().open(f'{landfall.PUBLISHED}/global_2019_2ens{i:03d}_pre.nc', 'rb') as f:
-        ds = xr.open_dataset(f, engine='scipy', decode_times=False).load()
-    lat, lon, wind, year = landfall.chaz_arrays(ds)
+    lat, lon, wind, year = landfall.chaz_arrays(team.load(i))
     return _by_year(lat, lon, wind, year, range(YEARS[0], YEARS[1] + 1), i * wind.shape[0])
 
 
@@ -317,7 +315,7 @@ def first_record_year(csv: bytes, seasons: tuple[int, int]) -> np.ndarray:
 
 
 def by_realization(source: str, workers: int | None = None) -> pd.DataFrame:
-    """Counts by year and realization for `source`: 'ibtracs' (one realization), 'chaz-team'
+    """Counts by year and realization for `source`: 'ibtracs' (one realization), team.NAME
     (file and member), or a run name under runs/era5 (track realization and member)."""
     if source == 'ibtracs':
         _init()
@@ -332,9 +330,9 @@ def by_realization(source: str, workers: int | None = None) -> pd.DataFrame:
         parts = [_by_year(lat, lon, wind, year, range(YEARS[0], YEARS[1] + 1), 0)]
     else:
         natural_earth()
-        if source == 'chaz-team':
+        if source == team.NAME:
             # a file holds every year: fewer at once
-            fn, jobs, workers = _team_file, range(10), workers or 5
+            fn, jobs, workers = _team_file, range(team.FILES), workers or 5
         else:
             fn = _run_file
             jobs = [
@@ -475,7 +473,7 @@ def main() -> None:
     if a.cmd == 'task':
         task(a.source or os.environ['COILED_BATCH_TASK_INPUT'])
     else:
-        launch(['ibtracs', 'chaz-team', *a.runs.split(',')], a.vm_type)
+        launch(['ibtracs', team.NAME, *a.runs.split(',')], a.vm_type)
 
 
 if __name__ == '__main__':

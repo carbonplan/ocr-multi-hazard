@@ -33,7 +33,7 @@ Where the papers leave a choice open, it reads them as follows, with the alterna
     than on coastal gates, whose coordinates are not published
 
     python -m ocr.risks.hurricane.report task --source <run name | ibtracs | ibtracs-thin |
-        chaz-team | raft>
+        chaz-team-40-files | raft>
     python -m ocr.risks.hurricane.report launch --runs <run name>,<run name>,...
 """
 
@@ -47,7 +47,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from ocr.risks.hurricane import batch, landfall, skill, store
+from ocr.risks.hurricane import batch, landfall, skill, store, team
 
 OUT = 'validation/chaz/report'
 TS = 40.0  # kt: Emanuel's and John et al.'s storms
@@ -159,10 +159,8 @@ def _run_file(job: tuple[str, int]) -> list[dict]:
 
 
 def _team_file(i: int) -> list[dict]:
-    with store.s3().open(f'{landfall.PUBLISHED}/global_2019_2ens{i:03d}_pre.nc', 'rb') as f:
-        ds = xr.open_dataset(f, engine='scipy', decode_times=False).load()
     years = landfall.YEARS
-    return _by_year(*_chaz(ds, years), range(years[0], years[1] + 1))
+    return _by_year(*_chaz(team.load(i), years), range(years[0], years[1] + 1))
 
 
 def observed(seasons: tuple[int, int], thin: bool = False) -> list[dict]:
@@ -237,7 +235,7 @@ def _init() -> None:
 
 def annual(source: str, workers: int | None = None, raft_path=None) -> pd.DataFrame:
     """Counts by year for `source`: 'ibtracs' or 'ibtracs-thin' (1980-2019), 'raft'
-    (1980-2018, from the extraction at `raft_path` if given), 'chaz-team', or a run name under
+    (1980-2018, from the extraction at `raft_path` if given), team.NAME, or a run name under
     runs/era5."""
     if source in ('ibtracs', 'ibtracs-thin'):
         _init()
@@ -249,8 +247,8 @@ def annual(source: str, workers: int | None = None, raft_path=None) -> pd.DataFr
         from ocr.risks.hurricane import validate
 
         validate.natural_earth()
-        if source == 'chaz-team':
-            fn, jobs, workers = _team_file, range(10), workers or 5
+        if source == team.NAME:
+            fn, jobs, workers = _team_file, range(team.FILES), workers or 5
         else:
             fn = _run_file
             years = range(landfall.YEARS[0], landfall.YEARS[1] + 1)
@@ -385,7 +383,7 @@ def main() -> None:
     if a.cmd == 'task':
         task(a.source or os.environ['COILED_BATCH_TASK_INPUT'])
     else:
-        launch(['ibtracs', 'ibtracs-thin', 'chaz-team', 'raft', *a.runs.split(',')], a.vm_type)
+        launch(['ibtracs', 'ibtracs-thin', team.NAME, 'raft', *a.runs.split(',')], a.vm_type)
 
 
 if __name__ == '__main__':

@@ -19,7 +19,7 @@ reads (files under store.S3_ROOT):
 
     compare           our inputs and TCGI next to the tutorial's 2017 ones, on its grid
     seeding           our TCGI per month, 1981-2005 and 2017, next to the storms per year in
-                      the published ERA5 track files
+                      the CHAZ team's ERA5 track files, and the observed storm count
     fetch-validation  the 6-hourly August 2017 temperatures the notebook tests W* against
 
 ERA5 itself comes from forcing.py fetch.
@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from ocr.risks.hurricane import store
+from ocr.risks.hurricane import store, team
 
 # Fosu et al. (2024) section 2.1 prints these to two or three decimals. The digits here are
 # recovered from the tutorial's 2017 TCGI (an exact log-linear fit on its own inputs); the printed
@@ -360,7 +360,6 @@ def compare(out: Path = store.CACHE / store.VALIDATION / f'compare_{REFERENCE_YE
 # sets ratio from observed storms 1981-2005 over a survival rate of 0.78.
 SEEDING_YEARS = list(range(1981, 2006))
 SURVIVAL = 0.78
-PUBLISHED_TRACKS = store.PUBLISHED_TRACKS
 
 
 def seeds(monthly_tcgi: np.ndarray, ratio: float) -> np.ndarray:
@@ -368,39 +367,29 @@ def seeds(monthly_tcgi: np.ndarray, ratio: float) -> np.ndarray:
     return np.rint(ratio * monthly_tcgi).sum(axis=-1)
 
 
-def published_counts(years: list[int]) -> pd.DataFrame:
-    """Storms per year in the first ten ERA5 track files the CHAZ team shared (Sept 2026).
-    These are the storms CHAZ kept, not its seeds, so counts differ between files where the seed
-    counts cannot."""
-    import s3fs
-
-    fs = s3fs.S3FileSystem() if PUBLISHED_TRACKS.startswith('s3://') else None
+def team_counts(years: list[int]) -> pd.DataFrame:
+    """Storms per year in each of the CHAZ team's ERA5 track files, one column per file. These
+    are the storms CHAZ kept, not its seeds, so counts can differ even between files made with the
+    same TCGI and seeding ratio, whose seed counts are the same."""
     counts = {}
-    for i in range(10):
-        src = f'{PUBLISHED_TRACKS}/global_2019_2ens{i:03d}_pre.nc'
-        with fs.open(src, 'rb') if fs else open(src, 'rb') as f:
-            year = xr.open_dataset(f, engine='scipy', decode_times=False)['year'].values
+    for i in range(team.FILES):
+        year = team.positions(i)['year'].values
         counts[f'file_{i}'] = [int((year == y).sum()) for y in years]
     return pd.DataFrame(counts, index=pd.Index(years, name='year'))
 
 
-def published_seed_filters(years: tuple[int, int] = (1981, 2019)) -> pd.DataFrame:
-    """Storms in each published ERA5 track file whose first node lies within 2 degrees of the
-    equator or outside every CHAZ basin: the two filters of the public code's writer."""
-    import s3fs
-
+def team_seed_filters(years: tuple[int, int] = (1981, 2019)) -> pd.DataFrame:
+    """Storms in each of the CHAZ team's ERA5 track files whose first node lies within 2 degrees
+    of the equator or outside every CHAZ basin: the two filters of the public code's writer."""
     from ocr.risks.hurricane import chaz
 
     xbin, ybin, basin_map = chaz.getbasinMap()
-    fs = s3fs.S3FileSystem() if PUBLISHED_TRACKS.startswith('s3://') else None
     rows = []
-    for i in range(10):
-        src = f'{PUBLISHED_TRACKS}/global_2019_2ens{i:03d}_pre.nc'
-        with fs.open(src, 'rb') if fs else open(src, 'rb') as f:
-            ds = xr.open_dataset(f, engine='scipy', decode_times=False)
-            year = ds['year'].values
-            sel = (year >= years[0]) & (year <= years[1])
-            lon0, lat0 = ds['longitude'].values[0, sel], ds['latitude'].values[0, sel]
+    for i in range(team.FILES):
+        ds = team.positions(i)
+        year = ds['year'].values
+        sel = (year >= years[0]) & (year <= years[1])
+        lon0, lat0 = ds['longitude'].values[0, sel], ds['latitude'].values[0, sel]
         basin = chaz.defineBasin(lon0, lat0, xbin, ybin, basin_map)
         rows.append(
             {
@@ -414,8 +403,9 @@ def published_seed_filters(years: tuple[int, int] = (1981, 2019)) -> pd.DataFram
 
 
 def seeding(out: Path = store.CACHE / store.VALIDATION / 'seeding_1981_2005.csv') -> Path:
-    """Our global TCGI per month for SEEDING_YEARS and REFERENCE_YEAR, the published files'
-    storms per year, and (in the .json) the observed storm count the public code calibrates to."""
+    """Our global TCGI per month for SEEDING_YEARS and REFERENCE_YEAR, the storms per year in each
+    of the CHAZ team's files, and (in the .json) the observed storm count the public code
+    calibrates to."""
     import netCDF4
 
     grid = tutorial_grid()
@@ -434,7 +424,7 @@ def seeding(out: Path = store.CACHE / store.VALIDATION / 'seeding_1981_2005.csv'
         rows[year] = row
         print(year, flush=True)
     df = pd.DataFrame.from_dict(rows, orient='index').rename_axis('year')
-    df = df.join(published_counts(list(df.index)))
+    df = df.join(team_counts(list(df.index)))
     with netCDF4.Dataset(store.path(f'{store.TUTORIAL}/bt_global_predictors.nc')) as bt:
         years = np.asarray(bt['StormYear'][:])
     observed = ((years >= SEEDING_YEARS[0]) & (years <= SEEDING_YEARS[-1])).sum() / len(

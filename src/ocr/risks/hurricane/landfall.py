@@ -32,7 +32,8 @@ The same rules for every source:
     (undefined when no track crosses). A CHAZ track runs on after its intensity member ends, so
     the crossing share counts tracks, not storms that still exist
 
-  run    tables for IBTrACS, the published ERA5 tracks and our runs, under validation/chaz/landfall
+  run    tables for IBTrACS and one of our runs, under validation/chaz/landfall
+  team   the same tables for the CHAZ team's ERA5 tracks (team.py)
   rows   rows and per-file statistics of one run of any forcing source over a span of years
 """
 
@@ -40,13 +41,14 @@ from __future__ import annotations
 
 import argparse
 import io
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 import pandas as pd
 import xarray as xr
 from scipy.spatial import cKDTree
 
-from ocr.risks.hurricane import store
+from ocr.risks.hurricane import store, team
 
 YEARS = (1981, 2019)
 TS, HU, MH = 34.0, 64.0, 96.0  # kt
@@ -55,7 +57,6 @@ RES = 1 / 24
 ATLANTIC = ('TX-AL', 'FL', 'GA-Car', 'VA-ME')
 REGIONS = (*ATLANTIC, 'Pacific', 'other')
 TIME_FILL = -54786.0  # 1800-01-01 in days since 1950: CHAZ's marker for no data
-PUBLISHED = store.PUBLISHED_TRACKS
 OUT = 'validation/chaz/landfall'
 APPROACH_H = 12  # hours between even nodes, and the most an approach wind may precede a crossing
 AROUND = (-24, -12, -6, 0, 6, 12, 24, 36, 48)  # hours from US landfall with a wind column each
@@ -672,19 +673,10 @@ def compare(obs: pd.DataFrame, runs: dict[str, tuple[pd.DataFrame, int]]) -> pd.
 
 
 def run(run_name: str = 'TCGI_CRH_PI') -> pd.DataFrame:
-    fs = store.s3()
+    """Tables of IBTrACS and the run runs/era5/{run_name}."""
     land = USLand()
-    lee = {'ibtracs': [], 'published': [], f'ours_{run_name}': []}
-    obs = observed(land, ibtracs_csv(fs), lee['ibtracs'])
-
-    pub = []
-    for i in range(10):
-        with fs.open(f'{PUBLISHED}/global_2019_2ens{i:03d}_pre.nc', 'rb') as f:
-            ds = xr.open_dataset(f, engine='scipy', decode_times=False).load()
-        pub.append(chaz_rows(ds, land, 'published', f'ens{i:03d}', lee_out=lee['published']))
-        print('published file', i, flush=True)
-    pub = pd.concat(pub, ignore_index=True)
-
+    lee_obs, lee_ours = [], []
+    obs = observed(land, ibtracs_csv(store.s3()), lee_obs)
     ours = []
     for r in range(10):
         for year in range(YEARS[0], YEARS[1] + 1):
@@ -694,28 +686,66 @@ def run(run_name: str = 'TCGI_CRH_PI') -> pd.DataFrame:
                 rows = chaz_rows(ds.load(), land, 'ours', f'r{r:03d}', lee_out=part)
             rows['storm'] = rows['storm'] + year * 10_000
             ours.append(rows)
-            lee[f'ours_{run_name}'] += [x.assign(storm=x['storm'] + year * 10_000) for x in part]
+            lee_ours += [x.assign(storm=x['storm'] + year * 10_000) for x in part]
         print('our realization', r, flush=True)
     ours = pd.concat(ours, ignore_index=True)
-
-    members = {
-        name: int(rows.groupby('unit')['member'].nunique().sum())
-        for name, rows in (('published', pub), ('ours', ours))
-    }
-    tab = compare(obs, {'published': (pub, members['published']), 'ours': (ours, members['ours'])})
-    local = store.CACHE / OUT
-    local.mkdir(parents=True, exist_ok=True)
-    written = [f'summary_{run_name}.csv']
-    tab.to_csv(local / written[0])
-    for name, rows in (('ibtracs', obs), ('published', pub), (f'ours_{run_name}', ours)):
-        written.append(f'rows_{name}.parquet')
-        rows.to_parquet(local / written[-1])
-        written.append(f'lee_{name}.parquet')
-        pd.concat(lee[name], ignore_index=True).to_parquet(local / written[-1])
-    store.push(
-        fragment=f'landfall-{run_name}', replace=True, keys=[f'{OUT}/{name}' for name in written]
-    )
+    tab = summary(obs, 'ours', ours)
+    written = [
+        *_write('ibtracs', obs, lee_obs),
+        *_write(f'ours_{run_name}', ours, lee_ours),
+        _write_summary(run_name, tab),
+    ]
+    store.push(fragment=f'landfall-{run_name}', replace=True, keys=written)
     return tab
+
+
+_land = None
+
+
+def _init() -> None:
+    global _land
+    _land = USLand()
+
+
+def _team_file(i: int) -> tuple[pd.DataFrame, list[pd.DataFrame]]:
+    lee = []
+    rows = chaz_rows(team.load(i), _land, team.NAME, f'ens{i:03d}', lee_out=lee)
+    print('CHAZ team file', i, flush=True)
+    return rows, lee
+
+
+def run_team(workers: int = 5) -> pd.DataFrame:
+    """Tables of the CHAZ team's set, `workers` files at once."""
+    obs = observed(USLand(), ibtracs_csv(store.s3()))
+    with ProcessPoolExecutor(workers, initializer=_init) as pool:
+        parts = list(pool.map(_team_file, range(team.FILES)))
+    rows = pd.concat([part for part, _ in parts], ignore_index=True)
+    lee = [records for _, part in parts for records in part]
+    tab = summary(obs, 'CHAZ team', rows)
+    written = [*_write(team.NAME, rows, lee), _write_summary(team.NAME, tab)]
+    store.push(fragment=f'landfall-{team.NAME}', replace=True, keys=written)
+    return tab
+
+
+def summary(obs: pd.DataFrame, label: str, rows: pd.DataFrame) -> pd.DataFrame:
+    """compare() of one CHAZ set, with the members its rows hold."""
+    members = int(rows.groupby('unit')['member'].nunique().sum())
+    return compare(obs, {label: (rows, members)})
+
+
+def _write(name: str, rows: pd.DataFrame, lee: list[pd.DataFrame]) -> list[str]:
+    keys = [f'{OUT}/rows_{name}.parquet', f'{OUT}/lee_{name}.parquet']
+    for key, table in zip(keys, (rows, pd.concat(lee, ignore_index=True)), strict=True):
+        local = store.CACHE / key
+        local.parent.mkdir(parents=True, exist_ok=True)
+        table.to_parquet(local)
+    return keys
+
+
+def _write_summary(name: str, tab: pd.DataFrame) -> str:
+    key = f'{OUT}/summary_{name}.csv'
+    tab.to_csv(store.CACHE / key)
+    return key
 
 
 def rows_key(source: str, run_name: str, years: tuple[int, int]) -> str:
@@ -777,6 +807,8 @@ def main() -> None:
     sub = p.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run')
     r.add_argument('--run', default='TCGI_CRH_PI', help='run under runs/era5 (chaz.run_name)')
+    t = sub.add_parser('team')
+    t.add_argument('--workers', type=int, default=5, help='files at once, about 3.4 GB each')
     w = sub.add_parser('rows')
     w.add_argument('--source', default='era5', help="'era5' or 'cmip6/{model}/{member}/{exp}'")
     w.add_argument('--run', default='TCGI_CRH_PI', help='chaz.run_name')
@@ -788,7 +820,8 @@ def main() -> None:
         return
     pd.set_option('display.width', 250)
     pd.set_option('display.max_columns', 20)
-    print(run(a.run).round(3).to_string())
+    tab = run_team(a.workers) if a.cmd == 'team' else run(a.run)
+    print(tab.round(3).to_string())
 
 
 if __name__ == '__main__':

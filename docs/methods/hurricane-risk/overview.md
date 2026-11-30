@@ -30,19 +30,20 @@ Where things stand:
   hurricane landfalls (0.60 of observed, scaled to the observed North Atlantic storm count), too
   little time at major strength in the Philippine Sea (0.27 of observed) and far too much hurricane
   time at high latitudes (13.2 times observed south of 30°S) ([intensity.ipynb](intensity.ipynb)).
-- **Against the CHAZ team's run.** The CHAZ team shared the tracks of their own CHAZ run on ERA5,
-  without its settings. In the North Atlantic, the tracks of their members that reach 34 kt cross
-  the US coast about as often as ours. Their storms weaken faster, and our run makes 1.34 times
+- **Against the CHAZ team's tracks.** The CHAZ team shared 40 files of tracks they made with CHAZ
+  on ERA5, without the settings. We use all 40 together, but don't know whether they come from one
+  run. In the North Atlantic, the tracks of their members that reach 34 kt cross
+  the US coast about as often as ours. Their storms weaken faster, and our run makes 1.30 times
   their US hurricane landfalls. One possible cause is the intensity model's normalization file. It
   sets the means and standard deviations of both the predictors and the 12-hour wind change the
   model predicts. The tutorial's code reads `coefficient_meanstd.nc`. The tutorial also ships
   `observed_data.nc`, which closely matches the tutorial's track sample for the years the model's
   coefficients were fit on. Changing only the normalization file to
   `observed_data.nc` brings our run close to the CHAZ team's on several North Atlantic measures,
-  including US hurricane landfalls (0.45 of observed in both). Our
+  including US hurricane landfalls (0.45 of observed, against 0.46 in theirs). Our
   ERA5-built normalization, which we calculated from ERA5 along observed storm tracks by adapting the
   public code's `getMeanStd.py`, comes about as close (0.44 of observed). Both runs have the same tracks as our default run and differ from it only in the
-  normalization file. We don't know which normalization their run used, and other inputs or settings
+  normalization file. We don't know which normalization their files used, and other inputs or settings
   may differ too (Status below).
 - **The open decision.** Which normalization our runs should read: the tutorial's
   `coefficient_meanstd.nc`, `observed_data.nc`, our ERA5-built normalization, or the output of
@@ -146,7 +147,7 @@ and with IBTrACS's winds thinned to CHAZ's 12-hour form, and compares the counts
 landfall records.
 
 [tracks.ipynb](tracks.ipynb) compares our ERA5 run with the defaults against IBTrACS and against an
-ERA5 track set the CHAZ team shared with us (we use the first 10 of its 40 files), and tests `--steering diagonal`,
+ERA5 track set the CHAZ team shared with us (all 40 files, each with 40 members), and tests `--steering diagonal`,
 `--land separate` and `--normalization training`. Status below gives what it finds.
 [intensity.ipynb](intensity.ipynb) compares the land and intensity options with IBTrACS around the
 globe.
@@ -241,15 +242,15 @@ In UKESM1-0-LL, US Atlantic and Gulf hurricane landfalls in 2081–2100 are 0.64
 1995–2014 with TCGI-CRH and 0.31 with TCGI-SD ([cmip.ipynb](cmip.ipynb)). The UKESM runs use the
 public code's settings, as the ERA5 runs do.
 
-Against the CHAZ team's ERA5 set ([tracks.ipynb](tracks.ipynb)), which we were given without its
-settings:
+Against the CHAZ team's ERA5 set ([tracks.ipynb](tracks.ipynb)), which we were given without the
+settings behind it:
 
 - **Tracks.** They cross the US coast about as often as ours. Of our members that reach 34 kt in the North Atlantic, 38.2% have tracks
-  that cross the US coast, against 37.3% of theirs.
-- **Intensity.** Scaled to the same number of North Atlantic storms, our run makes 1.34
+  that cross the US coast, against 37.2% of theirs.
+- **Intensity.** Scaled to the same number of North Atlantic storms, our run makes 1.30
   times the CHAZ team's US hurricane landfalls. Of the members whose track crosses the US coast, the
-  intensity model has stopped 35% of theirs before the crossing, so they carry no wind there,
-  against 26% of ours. Over open water after their peak, theirs weaken 0.5 to 0.8 kt per 12 hours
+  intensity model has stopped 35.5% of theirs before the crossing, so they carry no wind there,
+  against 26.3% of ours. Over open water after their peak, theirs weaken 0.5 to 0.8 kt per 12 hours
   faster. Neither the diagonal steering noise their tracks are consistent with nor the 300 km land
   mean explains this (sections 1–3 of the notebook).
 - **The normalization.** It may explain part of the difference. CHAZ standardizes each
@@ -259,22 +260,22 @@ settings:
   the coefficients were fit on to within 1.4%; the code reads it but does not use it
   ([intensity.ipynb](intensity.ipynb), section 3). With `observed_data.nc`
   (`--normalization training`), our run makes 0.612 US hurricane landfalls a year, scaled as
-  above. The CHAZ team's set makes 0.607, and our run with the tutorial's file 0.815. The intensity
+  above. The CHAZ team's set makes 0.628, and our run with the tutorial's file 0.815. The intensity
   model has stopped 33% of its crossing members before the crossing, and over open water after the
   peak it weakens about as fast as theirs (section 5 of the notebook). Our ERA5-built
   normalization comes about as close: 0.601 US hurricane landfalls a year, and
-  35.5% of its crossing members stopped before the crossing, against 35.1% of theirs. Twelve hours
-  after a hurricane landfall, the median member keeps 0.746 of its landfall wind in their set, 0.835
+  35.5% of its crossing members stopped before the crossing, the same share as in their set. Twelve hours
+  after a hurricane landfall, the median member keeps 0.748 of its landfall wind in their set, 0.835
   in our default run, 0.782 with `observed_data.nc` and 0.776 with the ERA5-built
   normalization. Which one is closer depends on the measure (section 5 of the notebook).
 - **What still differs.** Around the globe the training normalization moves our run toward the
   CHAZ team's set but not all the way: hurricane time south of 30°S is 10.1 times observed, against
-  13.2 with the tutorial's file, 9.3 with the ERA5-built normalization and 5.9 in their set. Both
+  13.2 with the tutorial's file, 9.3 with the ERA5-built normalization and 5.8 in their set. Both
   also overshoot the storm count: 95.7 storms a year reach 34 kt with the training normalization and
   93.6 with the ERA5-built one, against 85.0 with the tutorial's
-  file, 88.6 observed and 88.0 in their set ([intensity.ipynb](intensity.ipynb), sections 1 and 6).
+  file, 88.6 observed and 88.1 in their set ([intensity.ipynb](intensity.ipynb), sections 1 and 6).
 
-So these comparisons don't show which normalization the CHAZ team's run read, and other inputs or
+So these comparisons don't show which normalization the CHAZ team's files used, and other inputs or
 settings may differ. An initial check of one of their files suggests two that do: PI near land, and
 whether tracks continue past the end of the year (questions below). That
 check is not in a notebook yet, so it can't be reproduced from this repository.
@@ -338,10 +339,10 @@ Open:
 - **Questions for the CHAZ team.** The ERA5 track files they shared are dated June 2024, which
   may not be when the tracks were made. We don't know whether all 40 files come from the same run,
   or whether they are the tracks behind Meiler et al.'s published wind fields.
-  - Whether all 40 files come from one run with the same settings, when it was made, and whether
+  - Whether all 40 files come from one run with the same settings (we use them together), when it was made, and whether
     Meiler et al.'s wind fields or John et al.'s (2026) tests used it.
   - Which normalization file or values the shared ERA5 set used, and which you recommend for
-    ERA5 runs today. With the tutorial's `coefficient_meanstd.nc`, our run makes 1.34 times that
+    ERA5 runs today. With the tutorial's `coefficient_meanstd.nc`, our run makes 1.30 times that
     set's US hurricane landfalls. With `observed_data.nc`, or with our ERA5-built normalization
     (adapted from `getMeanStd.py`), it makes about as many as that set, so landfall counts don't show
     which file that set used. The tutorial notebooks read the

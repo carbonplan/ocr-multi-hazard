@@ -10,8 +10,9 @@ Each step also records where it starts: the distance to the nearest US coast, th
 region that coast belongs to (landfall.region), and the share of land among the 2-degree cells
 within 500 km, the ring whose mean potential intensity the model reads (land cells carry 0).
 
-  run    the step and member tables for IBTrACS, the published ERA5 tracks and one of our runs,
-         under validation/chaz/intensity
+  run    the step and member tables for IBTrACS and one of our runs, under
+         validation/chaz/intensity
+  team   the same tables for the CHAZ team's ERA5 tracks (team.py)
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from ocr.risks.hurricane import chaz, landfall, store
+from ocr.risks.hurricane import chaz, landfall, store, team
 
 OUT = 'validation/chaz/intensity'
 STEP = 2  # nodes: 12 hours
@@ -202,15 +203,6 @@ def run(run_name: str = 'TCGI_CRH_PI') -> None:
     out['ibtracs'] = tables(lat, lon, wind, ocean, 'IBTrACS', every_node=True, coast=coast)
 
     parts = []
-    for i in range(10):
-        with fs.open(f'{landfall.PUBLISHED}/global_2019_2ens{i:03d}_pre.nc', 'rb') as f:
-            ds = xr.open_dataset(f, engine='scipy', decode_times=False).load()
-        lat, lon, wind, _ = landfall.chaz_arrays(ds)
-        parts.append(tables(lat, lon, wind, ocean, 'published', every_node=False, coast=coast))
-        print('published file', i, flush=True)
-    out['published'] = tuple(pd.concat(x, ignore_index=True) for x in zip(*parts, strict=True))
-
-    parts = []
     for r in range(10):
         for year in range(landfall.YEARS[0], landfall.YEARS[1] + 1):
             key = f'{store.RUNS}/{run_name}/{year}_r{r:03d}.nc'
@@ -218,10 +210,27 @@ def run(run_name: str = 'TCGI_CRH_PI') -> None:
                 lat, lon, wind, _ = landfall.chaz_arrays(ds.load())
             parts.append(tables(lat, lon, wind, ocean, 'ours', every_node=False, coast=coast))
         print('our realization', r, flush=True)
-    out[f'ours_{run_name}'] = tuple(
-        pd.concat(x, ignore_index=True) for x in zip(*parts, strict=True)
-    )
+    out[f'ours_{run_name}'] = _joined(parts)
+    _save(out, f'intensity-{run_name}')
 
+
+def run_team() -> None:
+    ocean = ocean_mask()
+    coast = Coast(ocean)
+    parts = []
+    for i in range(team.FILES):
+        lat, lon, wind, _ = landfall.chaz_arrays(team.load(i))
+        parts.append(tables(lat, lon, wind, ocean, team.NAME, every_node=False, coast=coast))
+        print('CHAZ team file', i, flush=True)
+    _save({team.NAME: _joined(parts)}, f'intensity-{team.NAME}')
+
+
+def _joined(parts: list[tuple[pd.DataFrame, pd.DataFrame]]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    steps, members = (pd.concat(x, ignore_index=True) for x in zip(*parts, strict=True))
+    return steps, members
+
+
+def _save(out: dict[str, tuple[pd.DataFrame, pd.DataFrame]], fragment: str) -> None:
     local = store.CACHE / OUT
     local.mkdir(parents=True, exist_ok=True)
     written = []
@@ -230,7 +239,7 @@ def run(run_name: str = 'TCGI_CRH_PI') -> None:
             written.append(f'{OUT}/{kind}_{name}.parquet')
             df.to_parquet(store.CACHE / written[-1])
         print(name, len(steps), 'water steps', len(members), 'members', flush=True)
-    store.push(fragment=f'intensity-{run_name}', replace=True, keys=written)
+    store.push(fragment=fragment, replace=True, keys=written)
 
 
 def main() -> None:
@@ -240,8 +249,12 @@ def main() -> None:
     sub = p.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run')
     r.add_argument('--run', default='TCGI_CRH_PI', help='run under runs/era5 (chaz.run_name)')
+    sub.add_parser('team')
     a = p.parse_args()
-    run(a.run)
+    if a.cmd == 'team':
+        run_team()
+    else:
+        run(a.run)
 
 
 if __name__ == '__main__':
