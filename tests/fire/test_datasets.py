@@ -108,54 +108,13 @@ def test_query_geoparquet(mock_connect, sample_dataset):
         sample_dataset.query_geoparquet()  # sample_dataset has zarr format
 
 
-@pytest.mark.xfail(reason='This test needs to be updated to work')
-@pytest.mark.parametrize('geometry_column', ['geometry', 'geom'])
-def test_to_geopandas_method(monkeypatch, sample_dataset, geometry_column):
-    """Test the to_geopandas method with a geoparquet dataset."""
-    geoparquet_dataset = Dataset(
-        name=sample_dataset.name,
-        description=sample_dataset.description,
-        bucket=sample_dataset.bucket,
-        prefix=sample_dataset.prefix,
-        data_format='geoparquet',
-    )
-
-    # Create mocks
-    mock_result = MagicMock()
-    mock_df = MagicMock()
-    mock_result.df.return_value = mock_df
-    mock_geo_series = MagicMock()
-    mock_df.__getitem__.return_value.apply.return_value = mock_geo_series
-    mock_geodf = MagicMock()
-
-    # Patch the CLASS method instead of the instance method
-    original_method = Dataset.query_geoparquet
-
-    def mock_query_geoparquet(self, query=None, **kwargs):
-        if self == geoparquet_dataset:  # Only affect our test instance
-            return mock_result
-        return original_method(self, query, **kwargs)
-
-    monkeypatch.setattr(Dataset, 'query_geoparquet', mock_query_geoparquet)
-    monkeypatch.setattr('geopandas.GeoDataFrame', lambda *args, **kwargs: mock_geodf)
-
-    # Call the method
-    result = geoparquet_dataset.to_geopandas(
-        query='SELECT * FROM test', geometry_column=geometry_column
-    )
-
-    # Verify the result
-    mock_df.__getitem__.assert_called_with(geometry_column)
-    assert result == mock_geodf
-
-
 @patch('icechunk.s3_storage')
 @patch('icechunk.Repository.open')
 @patch('xarray.open_dataset')
 def test_to_xarray_with_icechunk(
     mock_open_dataset, mock_repo_open, mock_s3_storage, sample_dataset
 ):
-    """Test to_xarray method with icechunk=True."""
+    """Test to_xarray opens the icechunk repo on main."""
 
     mock_storage = MagicMock()
     mock_repo = MagicMock()
@@ -167,7 +126,7 @@ def test_to_xarray_with_icechunk(
     mock_repo.readonly_session.return_value = mock_session
     mock_open_dataset.return_value = mock_ds
 
-    result = sample_dataset.to_xarray(is_icechunk=True, xarray_open_kwargs={})
+    result = sample_dataset.to_xarray()
 
     mock_s3_storage.assert_called_once_with(bucket='test-bucket', prefix='test-prefix')
     mock_repo_open.assert_called_once_with(storage=mock_storage)
@@ -176,30 +135,10 @@ def test_to_xarray_with_icechunk(
     assert result == mock_ds
 
 
+@patch('icechunk.s3_storage')
+@patch('icechunk.Repository.open')
 @patch('xarray.open_dataset')
-def test_to_xarray_without_icechunk(mock_open_dataset, sample_dataset):
-    """Test to_xarray method with icechunk=False."""
-    mock_ds = MagicMock()
-    mock_open_dataset.return_value = mock_ds
-
-    storage_options = {'anon': True}
-    open_kwargs = {'engine': 'zarr', 'chunks': 'auto'}
-
-    result = sample_dataset.to_xarray(
-        is_icechunk=False, xarray_open_kwargs=open_kwargs, xarray_storage_options=storage_options
-    )
-
-    mock_open_dataset.assert_called_once_with(
-        f's3://{sample_dataset.bucket}/{sample_dataset.prefix}',
-        **open_kwargs,
-        storage_options=storage_options,
-    )
-    assert result == mock_ds
-
-
-@patch('icechunk.s3_storage', side_effect=RuntimeError('no repo'))
-@patch('xarray.open_dataset')
-def test_source_coop_dataset_reads_anonymously(mock_open_dataset, mock_s3_storage):
+def test_source_coop_dataset_reads_anonymously(mock_open_dataset, mock_repo_open, mock_s3_storage):
     dataset = Dataset(
         name='public-dataset',
         description='Public Dataset',
@@ -216,7 +155,6 @@ def test_source_coop_dataset_reads_anonymously(mock_open_dataset, mock_s3_storag
         anonymous=True,
         region='us-west-2',
     )
-    assert mock_open_dataset.call_args.kwargs['storage_options'] == {'anon': True}
 
 
 # ============= Catalog Tests =============
@@ -254,6 +192,29 @@ def test_get_dataset_method(sample_dataset):
     # Test with non-existent dataset
     with pytest.raises(KeyError):
         catalog.get_dataset('non-existent', version='v1')
+
+
+def test_get_dataset_latest():
+    versions = ['v2025-03-19.1', 'v2025-09-24.0', 'v2024-12-01.0']
+    catalog = Catalog(
+        datasets=[
+            Dataset(name='d', description='d', bucket='b', prefix=v, data_format='zarr', version=v)
+            for v in versions
+        ]
+    )
+    assert catalog.get_dataset('d', latest=True).version == 'v2025-09-24.0'
+    with pytest.raises(ValueError, match='latest=True'):
+        catalog.get_dataset('d')
+
+
+def test_get_dataset_latest_numeric():
+    catalog = Catalog(
+        datasets=[
+            Dataset(name='d', description='d', bucket='b', prefix=v, data_format='zarr', version=v)
+            for v in ['v10', 'v2']
+        ]
+    )
+    assert catalog.get_dataset('d', latest=True).version == 'v10'
 
 
 def test_catalog_iteration(sample_catalog, sample_dataset):

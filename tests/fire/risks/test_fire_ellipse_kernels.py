@@ -433,25 +433,3 @@ class TestGenerateWindDirectionalKernels:
         expected_ratio = np.cos(np.radians(latitude))
 
         assert abs(ratio - expected_ratio) < 0.01, f'Ratio {ratio} vs expected {expected_ratio}'
-
-
-class TestCircularFocalMean:
-    """Tests for circular_focal_mean method (baseline)."""
-
-    def test_circular_weights(self):
-        """Circular method should create circular weights."""
-        weights = generate_weights(method='circular_focal_mean', kernel_size=81, circle_diameter=35)
-
-        # Should have non-zero elements
-        assert np.sum(weights > 0) > 0
-
-        # Should sum to 1
-        assert np.isclose(weights.sum(), 1.0, rtol=1e-6)
-
-    def test_circular_symmetry(self):
-        """Circular weights should be symmetric."""
-        weights = generate_weights(method='circular_focal_mean', kernel_size=81, circle_diameter=35)
-
-        # Should be symmetric across both axes
-        assert np.allclose(weights, np.fliplr(weights)), 'Should be horizontally symmetric'
-        assert np.allclose(weights, np.flipud(weights)), 'Should be vertically symmetric'

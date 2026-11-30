@@ -8,7 +8,6 @@ import boto3
 import icechunk
 import xarray as xr
 from icechunk.xarray import to_icechunk
-from upath import UPath
 
 from ocr.risks.fire.console import console
 
@@ -283,58 +282,3 @@ class S3Uploader:
             console.log(f'Successfully uploaded to {s3_uri}')
 
         return s3_uri
-
-    def upload_directory(self, local_dir: Path, s3_prefix: str, pattern: str = '*') -> list[str]:
-        """Upload all files matching a pattern from a directory to S3.
-
-        Parameters
-        ----------
-        local_dir : Path
-            Local directory containing files to upload.
-        s3_prefix : str
-            S3 prefix for uploaded files.
-        pattern : str, default '*'
-            Glob pattern for matching files (e.g., '*.tif').
-
-        Returns
-        -------
-        list[str]
-            List of S3 URIs for uploaded files.
-        """
-        if not local_dir.exists():
-            raise FileNotFoundError(f'Local directory not found: {local_dir}')
-
-        files = sorted(local_dir.glob(pattern))
-        if not files:
-            console.log(f'No files matching pattern "{pattern}" found in {local_dir}')
-            return []
-
-        console.log(f'Found {len(files)} files to upload matching pattern: {pattern}')
-        uploaded_uris = []
-
-        for file_path in files:
-            if file_path.is_file():
-                s3_key = f'{s3_prefix}/{file_path.name}'
-                uri = self.upload_file(file_path, s3_key)
-                uploaded_uris.append(uri)
-
-        console.log(f'Uploaded {len(uploaded_uris)} files to s3://{self.bucket}/{s3_prefix}/')
-        return uploaded_uris
-
-
-def get_s3_path(bucket: str, prefix: str) -> UPath:
-    """Construct a UPath for S3 storage.
-
-    Parameters
-    ----------
-    bucket : str
-        S3 bucket name.
-    prefix : str
-        S3 prefix (path within bucket).
-
-    Returns
-    -------
-    UPath
-        UPath object for the S3 location.
-    """
-    return UPath(f's3://{bucket}/{prefix}')

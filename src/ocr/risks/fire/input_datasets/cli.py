@@ -10,8 +10,6 @@ from ocr.risks.fire.input_datasets.tensor.calfire_fhsz import CalfireFHSZProcess
 from ocr.risks.fire.input_datasets.tensor.usfs_dillon_2023 import Dillon2023Processor
 from ocr.risks.fire.input_datasets.tensor.usfs_riley_2025 import RileyEtAl2025Processor
 from ocr.risks.fire.input_datasets.tensor.usfs_scott_2024 import ScottEtAl2024Processor
-from ocr.risks.fire.input_datasets.vector.census_tiger import CensusTigerProcessor
-from ocr.risks.fire.input_datasets.vector.overture import OvertureProcessor
 
 app = typer.Typer(help='Ingest and process input datasets for OCR')
 
@@ -33,16 +31,6 @@ DATASET_REGISTRY = {
         'type': 'tensor',
         'description': 'USFS Spatial datasets of probabilistic wildfire risk components for the United States (270m) (3rd Edition) (RDS-2016-0034-3)',
     },
-    'overture-maps': {
-        'processor_class': OvertureProcessor,
-        'type': 'vector',
-        'description': 'Overture Maps building and address data for CONUS (release 2025-09-24.0)',
-    },
-    'census-tiger': {
-        'processor_class': CensusTigerProcessor,
-        'type': 'vector',
-        'description': 'US Census TIGER/Line geographic boundaries (blocks, tracts, counties)',
-    },
     'calfire-fhsz': {
         'processor_class': CalfireFHSZProcessor,
         'type': 'tensor',
@@ -52,7 +40,7 @@ DATASET_REGISTRY = {
 
 
 @app.command()
-def list_datasets():
+def list_datasets() -> None:
     """List all available datasets that can be ingested."""
     table = Table(title='Available Input Datasets', show_header=True, header_style='bold magenta')
     table.add_column('Dataset Name', style='cyan', no_wrap=True)
@@ -70,7 +58,7 @@ def download(
     dataset: str = typer.Argument(..., help='Name of the dataset to download'),
     dry_run: bool = typer.Option(False, '--dry-run', help='Preview operations without executing'),
     debug: bool = typer.Option(False, '--debug', help='Enable debug logging'),
-):
+) -> None:
     """Download raw source data for a dataset."""
     if dataset not in DATASET_REGISTRY:
         console.print(f'[bold red]Error:[/] Unknown dataset: {dataset}')
@@ -110,22 +98,7 @@ def process(
         None, '--software', help='Software environment to use (required if --use-coiled is set)'
     ),
     debug: bool = typer.Option(False, '--debug', help='Enable debug logging'),
-    overture_data_type: str = typer.Option(
-        'both',
-        '--overture-data-type',
-        help='For overture-maps: which data to process (buildings, addresses, or both)',
-    ),
-    census_geography_type: str = typer.Option(
-        'all',
-        '--census-geography-type',
-        help='For census-tiger: which geography to process (blocks, tracts, counties, or all)',
-    ),
-    census_subset_states: list[str] = typer.Option(
-        None,
-        '--census-subset-states',
-        help='For census-tiger: subset of states to process (e.g., California Oregon)',
-    ),
-):
+) -> None:
     """Process downloaded data and upload to S3/Icechunk."""
     if dataset not in DATASET_REGISTRY:
         console.print(f'[bold red]Error:[/] Unknown dataset: {dataset}')
@@ -135,15 +108,7 @@ def process(
     config = InputDatasetConfig(debug=debug)
     processor_class = DATASET_REGISTRY[dataset]['processor_class']
 
-    # Build processor kwargs
     processor_kwargs = {'config': config, 'dry_run': dry_run}
-
-    # Add dataset-specific parameters
-    if dataset == 'overture-maps':
-        processor_kwargs['data_type'] = overture_data_type
-    elif dataset == 'census-tiger':
-        processor_kwargs['geography_type'] = census_geography_type
-        processor_kwargs['subset_states'] = census_subset_states
 
     processor_kwargs['use_coiled'] = use_coiled
     processor_kwargs['coiled_software'] = coiled_software
@@ -179,22 +144,7 @@ def run_all(
         False, '--use-coiled', help='Use Coiled for distributed processing'
     ),
     debug: bool = typer.Option(False, '--debug', help='Enable debug logging'),
-    overture_data_type: str = typer.Option(
-        'both',
-        '--overture-data-type',
-        help='For overture-maps: which data to process (buildings, addresses, or both)',
-    ),
-    census_geography_type: str = typer.Option(
-        'all',
-        '--census-geography-type',
-        help='For census-tiger: which geography to process (blocks, tracts, counties, or all)',
-    ),
-    census_subset_states: list[str] = typer.Option(
-        None,
-        '--census-subset-states',
-        help='For census-tiger: subset of states to process (e.g., California Oregon)',
-    ),
-):
+) -> None:
     """Run the complete pipeline: download, process, and cleanup."""
     if dataset not in DATASET_REGISTRY:
         console.print(f'[bold red]Error:[/] Unknown dataset: {dataset}')
@@ -205,13 +155,6 @@ def run_all(
     processor_class = DATASET_REGISTRY[dataset]['processor_class']
 
     processor_kwargs = {'config': config, 'dry_run': dry_run}
-
-    # Add dataset-specific parameters
-    if dataset == 'overture-maps':
-        processor_kwargs['data_type'] = overture_data_type
-    elif dataset == 'census-tiger':
-        processor_kwargs['geography_type'] = census_geography_type
-        processor_kwargs['subset_states'] = census_subset_states
 
     processor_kwargs['use_coiled'] = use_coiled
 

@@ -4,7 +4,7 @@ This guide covers how to ingest and process input datasets for the Open Climate 
 
 ## Overview
 
-The input dataset infrastructure provides a consistent interface for ingesting both tensor (raster/Icechunk) and vector (GeoParquet) datasets:
+The input dataset infrastructure provides a consistent interface for ingesting tensor (raster/Icechunk) datasets. Buildings and region boundaries are built by `ocr.buildings` and `ocr.regions`.
 
 ## Quick start
 
@@ -29,20 +29,6 @@ pixi run ocr-ingest run-all scott-et-al-2024
 
 # Use Coiled for distributed processing
 pixi run ocr-ingest run-all scott-et-al-2024 --use-coiled
-```
-
-### Dataset-specific options
-
-Different datasets support different processing options:
-
-```bash
-# Vector datasets: Overture Maps - select data type
-pixi run ocr-ingest process overture-maps --overture-data-type buildings
-
-# Vector datasets: Census TIGER - select geography and states
-pixi run ocr-ingest process census-tiger \
-  --census-geography-type tracts \
-  --census-subset-states California --census-subset-states Oregon
 ```
 
 ## Available datasets
@@ -150,104 +136,6 @@ pixi run ocr-ingest run-all dillon-et-al-2023 --use-coiled
 - Native Icechunk: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/tensor/USFS/dillon-et-al-2023/processed-270m-5070.icechunk/`
 - Reprojected: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/tensor/USFS/dillon-et-al-2023/processed-30m-4326.icechunk/`
 
----
-
-### Vector datasets (GeoParquet)
-
-#### overture-maps
-
-**Overture Maps building and address data for CONUS**
-
-- **Release**: 2025-09-24.0
-- **Source**: [Overture Maps Foundation](https://overturemaps.org)
-- **Format**: GeoParquet (WKB geometry, zstd compression)
-- **Coverage**: CONUS (spatially filtered from global dataset)
-- **Data types**: Buildings (bbox + geometry), Addresses (full attributes), Region-Tagged Buildings (buildings + census identifiers)
-
-**Pipeline**:
-
-1. Query Overture S3 bucket directly (no download step)
-2. Filter by CONUS bounding box using DuckDB
-3. Write subsetted data to carbonplan-ocr S3 bucket
-4. (If buildings processed) Perform spatial join with US Census blocks to add geographic identifiers
-
-**Region-tagged buildings processing**:
-
-When buildings are processed, an additional dataset is automatically created that tags each building with census geographic identifiers:
-
-- Loads census FIPS lookup table for state/county names
-- Creates spatial indexes on buildings and census blocks
-- Performs bbox-filtered spatial join using `ST_Intersects`
-- Adds identifiers at multiple administrative levels: state, county, tract, block group, and block
-
-**Usage**:
-
-```bash
-# Both buildings and addresses (default)
-# Also creates region-tagged buildings automatically
-pixi run ocr-ingest run-all overture-maps
-
-# Only buildings (also creates region-tagged buildings)
-pixi run ocr-ingest process overture-maps --overture-data-type buildings
-
-# Only addresses (no region tagging)
-pixi run ocr-ingest process overture-maps --overture-data-type addresses
-
-# Dry run
-pixi run ocr-ingest run-all overture-maps --dry-run
-
-# Use Coiled for distributed processing
-pixi run ocr-ingest run-all overture-maps --use-coiled
-```
-
-**Outputs**:
-
-- Buildings: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/overture-maps/CONUS-overture-buildings-2025-09-24.0.parquet`
-- Addresses: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/overture-maps/CONUS-overture-addresses-2025-09-24.0.parquet`
-- Region-Tagged Buildings: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/overture-maps/CONUS-overture-region-tagged-buildings-2025-09-24.0.parquet`
-
----
-
-#### census-tiger
-
-**US Census TIGER/Line geographic boundaries**
-
-- **Vintage**: 2024 (tracts/counties), 2025 (blocks)
-- **Source**: [US Census Bureau TIGER/Line](https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html)
-- **Format**: GeoParquet (WKB geometry, zstd compression, schema v1.1.0)
-- **Coverage**: CONUS + DC (49 states/territories, excludes Alaska & Hawaii)
-- **Geography types**: Blocks, Tracts, Counties
-
-**Pipeline**:
-
-1. Download TIGER/Line shapefiles from Census Bureau (per-state for blocks/tracts)
-2. Convert to GeoParquet with spatial metadata
-3. Aggregate tract files using DuckDB
-
-**Usage**:
-
-```bash
-# All geography types (default)
-pixi run ocr-ingest run-all census-tiger
-
-# Only counties
-pixi run ocr-ingest process census-tiger --census-geography-type counties
-
-# Tracts for specific states
-pixi run ocr-ingest process census-tiger --census-geography-type tracts \
-  --census-subset-states California --census-subset-states Oregon
-
-# Dry run
-pixi run ocr-ingest run-all census-tiger --dry-run
-```
-
-**Outputs**:
-
-- Blocks: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/aggregated_regions/blocks/blocks.parquet`
-- Tracts (per-state): `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/aggregated_regions/tracts/FIPS/FIPS_*.parquet`
-- Tracts (aggregated): `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/aggregated_regions/tracts/tracts.parquet`
-- Counties: `s3://us-west-2.opendata.source.coop/carbonplan/carbonplan-ocr/input/fire-risk/vector/aggregated_regions/counties/counties.parquet`
-
 ## CLI reference
 
 ### Commands
@@ -266,26 +154,6 @@ pixi run ocr-ingest run-all census-tiger --dry-run
 
 - **`--use-coiled`**: Use Coiled for distributed processing (USFS datasets)
 
-### Vector dataset options
-
-#### Overture Maps
-
-- **`--overture-data-type <type>`**: Which data to process
-    - `buildings`: Only building geometries
-    - `addresses`: Only address points
-    - `both`: Both datasets (default)
-
-#### Census TIGER
-
-- **`--census-geography-type <type>`**: Which geography to process
-    - `blocks`: Census blocks
-    - `tracts`: Census tracts (per-state + aggregated)
-    - `counties`: County boundaries
-    - `all`: All three types (default)
-- **`--census-subset-states <state> [<state> ...]`**: Process only specific states
-    - Repeat option for each state: `--census-subset-states California --census-subset-states Oregon`
-    - Use full state names (case-sensitive): `California`, `Oregon`, `Washington`, etc.
-
 ## Configuration
 
 ### Environment variables
@@ -299,7 +167,6 @@ export OCR_INPUT_DATASET_S3_REGION=us-east-1
 export OCR_INPUT_DATASET_BASE_PREFIX=custom/prefix
 
 # Processing options
-export OCR_INPUT_DATASET_CHUNK_SIZE=16384
 export OCR_INPUT_DATASET_DEBUG=true
 
 # Temporary storage
