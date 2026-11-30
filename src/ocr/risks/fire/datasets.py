@@ -1,3 +1,4 @@
+import re
 import typing
 
 import duckdb
@@ -66,7 +67,7 @@ class Dataset(pydantic.BaseModel):
 
         Example of querying buildings with a converted geometry column:
 
-        >>> buildings = catalog.get_dataset('conus-overture-buildings', 'v2025-03-19.1')
+        >>> buildings = catalog.get_dataset('conus-overture-buildings', 'v2025-09-24.0')
         >>> result = buildings.query_geoparquet(\"\"\"
         ...     SELECT
         ...         id,
@@ -142,7 +143,7 @@ class Catalog(pydantic.BaseModel):
         Examples
         --------
         >>> # Get a dataset with a specific version
-        >>> catalog.get_dataset('conus-overture-buildings', 'v2025-03-19.1')
+        >>> catalog.get_dataset('conus-overture-buildings', 'v2025-09-24.0')
         >>>
         >>> # Get latest version of a dataset
         >>> catalog.get_dataset('conus-overture-buildings', latest=True)
@@ -165,8 +166,11 @@ class Catalog(pydantic.BaseModel):
                 return found_datasets[0]
             elif len(found_datasets) > 1:
                 if latest:
-                    # Versions are zero-padded dates (v2025-03-19.1), so a string sort is chronological.
-                    return max(found_datasets, key=lambda x: x.version)
+                    # Compare numeric parts so v10 > v2 and v2025-09-24.0 > v2025-03-19.1.
+                    return max(
+                        found_datasets,
+                        key=lambda x: tuple(int(n) for n in re.findall(r'\d+', x.version)),
+                    )
                 else:
                     found_versions = {dataset.version for dataset in found_datasets}
                     raise ValueError(

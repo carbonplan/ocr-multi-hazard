@@ -207,6 +207,16 @@ def test_get_dataset_latest():
         catalog.get_dataset('d')
 
 
+def test_get_dataset_latest_numeric():
+    catalog = Catalog(
+        datasets=[
+            Dataset(name='d', description='d', bucket='b', prefix=v, data_format='zarr', version=v)
+            for v in ['v10', 'v2']
+        ]
+    )
+    assert catalog.get_dataset('d', latest=True).version == 'v10'
+
+
 def test_catalog_iteration(sample_catalog, sample_dataset):
     """Test iteration over Catalog."""
     datasets_from_iter = list(iter(sample_catalog))
