@@ -86,10 +86,7 @@ CHAZ seeds storm precursors each month in proportion to TCGI. One ratio per run 
 seeds. As in the public code, it is set so that the seeds over 1981–2005, times a survival rate of
 0.78, come to about the number of storms in the tutorial's observed-track file in those years
 (see the seeding-count caveat below). A climate-model run takes the ratio of its
-own historical run, so its future run keeps it. An optional regional calibration
-(`chaz --genesis calibrated`, built by `ocr.risks.hurricane.calibrate`; off by default) scales TCGI
-by a map fitted to where observed storms first reach 34 kt over 1981–2019. The current map was fitted on a run with land and intensity settings other than the public
-settings and needs refitting; no run in the notebooks uses it. See [genesis-index.ipynb](genesis-index.ipynb).
+own historical run, so its future run keeps it. See [genesis-index.ipynb](genesis-index.ipynb).
 
 ### 3. Tracks and intensity (CHAZ)
 
@@ -337,7 +334,8 @@ Open:
 - **Storm counts.** Whether the late-1990s rise in ERA5's PI, which carries the step in TCGI, is a
   change in the tropical oceans or in ERA5, and how much the step moves the tests that fit on one
   half of 1981–2019 and score on the other.
-- **Genesis calibration.** Refit the regional map on the public settings (section 2).
+- **Where storms form.** Once the normalization is settled, test whether adjusting where CHAZ starts
+  storms fixes the regional errors.
 - **SSP3-7.0 winds.** Another source for the daily winds (section 4).
 - **Unphysical values after the bias correction.** We clip a corrected field at its physical bound.
   The public TCGI code (`cal_TCGI_v2_part2.ipynb`, step 3) replaces negative shear, PI and CRH with
