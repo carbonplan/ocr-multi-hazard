@@ -117,19 +117,16 @@ main ones:
   `--land separate` reads the 300 km land mean the regression was fit on. The default (`shared`)
   reads the 2° mask cell the storm is in, as the public code does.
 - `--intensity refit` uses intensity regressions refit on our ERA5 environment along the tutorial's
-  observed tracks of 1981–2012, the way the regression script in the public CHAZ code does it
-  (`CHAZvBeta/tools/regression4.py`). `python -m ocr.risks.hurricane.refit fit` makes them. The
-  default (`tutorial`) uses the coefficients shipped with the public code.
-- `--intensity refit-pi` also draws the random error from observed steps with similar PI, and
-  `--intensity refit-basin` from steps with similar PI in the same basin.
+  observed tracks. `refit-pi` and `refit-basin` also change how the random error is drawn: from
+  observed steps with similar PI, and for `refit-basin` also in the same basin. We tested these
+  options but don't use them. The default (`tutorial`) uses the coefficients shipped with the public
+  code.
 - `--normalization training` reads the intensity model's normalization from the
   tutorial's `observed_data.nc`, which closely matches the tutorial's track sample for the years
   the shipped coefficients were fit on. `--normalization port` reads our ERA5-built normalization,
   which adapts the public code's `getMeanStd.py`. It keeps the translation speeds stored in the tutorial's track file, where the script recalculates
   them, and uses that one global file, where the script reads five basin files. The default reads
   the tutorial's `coefficient_meanstd.nc`, as the public code does.
-- With a refit intensity option, `--fit 1981-1999` uses regressions fit on those years only
-  (`refit fit --years 1981-1999`), so that the storms of 2000–2019 can test them.
 
 The notebooks count US landfalls by the first-crossing rule of
 [Emanuel (2025)](https://doi.org/10.1088/2752-5295/add9ba), which
@@ -160,21 +157,19 @@ we compare against, and the climate-model runs keep it, as Lee et al. (2020) and
 do. intensity.ipynb tests the options against it with the two measures of Lee et al. (2018), who
 built CHAZ: where each observed count ranks among a run's 400 realizations, and Lee et al.'s t
 statistic. The test applies them to 39 counts of landfalls and time at strength around the globe,
-over 2000–2019, with the refits fit on 1981–1999. Before that test we set a rule: refit-basin, whose
-error sampling is our addition, would replace plain refit (`--intensity refit`) only if more of the
-counts ranked between the 5th and 95th percentiles of its realizations and that lead held in 95% of
-2,000 resamples of the years. The lead did not hold, so refit-basin does not replace plain refit.
-The mean |t|, added afterwards, favours the refits (0.638 with the public settings, 0.506 with plain
-refit, 0.364 with refit-basin), but plain refit's median |t| is worse than the public settings'
-(0.517 against 0.419), and Lee et al. (2016) warned that basin tuning could add errors under climate
-change. We keep the public settings and carry refit-basin as a
-tested option.
+over 2000–2019, with the refits fit on 1981–1999.
+
+The refits have a lower mean |t| than the public settings (0.506 with plain refit and 0.364 with
+refit-basin, against 0.638), but we don't use them. Refit-basin failed the rule we set before the
+test, and we only added the mean |t| afterwards. Plain refit has a worse median |t| than the public
+settings (0.517 against 0.419). Lee et al. (2016) also warned that tuning by basin could add errors
+under climate change. [intensity.ipynb](intensity.ipynb) has the full results.
 
 [north-atlantic.ipynb](north-atlantic.ipynb) applies the skill tests of Emanuel (2025) to the
 North Atlantic metrics that [John et al. (2026)](https://doi.org/10.1088/2752-5295/ae7202) use to
 score CHAZ. To check our code, it partly reproduces their scores for RAFT, a synthetic set whose
-tracks are public. The public settings and refit-basin score alike there: close to observed for the
-basin, lower at landfall. The metrics scale the storm count away, so we use them as a check and
+tracks are public. With the public settings, our run scores close to observed there for the basin,
+and lower at landfall. The metrics scale the storm count away, so we use them as a check and
 compare setups in intensity.ipynb.
 
 ### 4. Climate models
@@ -193,8 +188,7 @@ compute a model's monthly climatology from its ensemble mean; our bias correctio
 member we run. `ocr.risks.hurricane.cmip` and
 `ocr.risks.hurricane.meanstd` build the forcing and normalization. So far CHAZ has run on one
 model, UKESM1-0-LL r1i1p1f2, for 1995–2014 (historical) and 2081–2100 (SSP5-8.5), with both TCGI
-versions. [cmip.ipynb](cmip.ipynb) reviews that run. The refit intensity options run on ERA5
-only so far.
+versions. [cmip.ipynb](cmip.ipynb) reviews that run.
 
 The maps need SSP3-7.0 for 2041–2060 and 2081–2100 from the six models Meiler et al. use. The copy of
 CMIP6 on AWS (see Datasets) has the inputs for the historical and SSP5-8.5 runs of all six models,
@@ -238,8 +232,7 @@ Where the ERA5 run with the public code's settings stands against IBTrACS
 - It spends far too long at hurricane strength at high latitudes: 13.2 times the observed time
   south of 30°S and 7.4 times north of 35°N in the western Pacific.
 - Our runs make more storms in 2000–2019 than in 1981–1999. Storms reaching 34 kt rise by a factor
-  of 1.145 from 1981–1997 to 2000–2019 with the public settings and 1.245 with refit-basin, while
-  IBTrACS changes by 0.991. Our
+  of 1.145 from 1981–1997 to 2000–2019 with the public settings, while IBTrACS changes by 0.991. Our
   ERA5 TCGI steps up around 1998–2000: its 2000–2019 mean is 1.233 times its 1981–1997 mean. PI
   carries most of the step, with a smaller part from humidity
   ([genesis-index.ipynb](genesis-index.ipynb), section 5).
@@ -299,8 +292,6 @@ on Coiled.
 
 Caveats:
 
-- **The refit's training record.** The refit regressions learn from the tutorial's observed-track
-  file and are tested against IBTrACS (section 3).
 - **The counts behind the test.** Lee et al.'s measures are published, but the 39 counts we apply
   them to are our choice, as Emanuel (2025) says of his own metrics.
 - **The seeding count.** The seeding ratio aims at 98.1 storms a year, which is every storm in the
@@ -318,14 +309,13 @@ Open:
   landfalls fall short of observed beyond sampling noise; by Lee et al.'s test the Atlantic
   coast's shortfall is in frequency ([landfall.ipynb](landfall.ipynb)). The shortfall is larger in
   1981–1999, the years when our run also makes fewer storms, so the storm count should be
-  understood before any correction. Weighting refit-basin's intensity members by the zone and wind
-  class of their first landfall, fitted on one half of 1981–2019, does not consistently improve US
-  hurricane landfalls on the other half ([landfall-weights.ipynb](landfall-weights.ipynb)).
-- **Refit-basin.** It has the lowest mean |t| on the held-out years but failed the rule set before
-  that test, and its error sampling is our addition; Lee et al. (2016)'s warning about basin tuning
-  is a reason for caution (section 3). Test it again only with a test declared in advance and run on
-  new evidence, such as the coastal winds of step 5, or once the CHAZ team answers the questions
-  below; on a climate model it would also need its own normalization.
+  understood before any correction. We tested weighting
+  storms by where they first make landfall and how strong they are there, on a refit-basin run. It
+  does not consistently improve US hurricane landfalls, so we don't use it
+  ([landfall-weights.ipynb](landfall-weights.ipynb)).
+- **Refit-basin.** We don't use it. Test it again only with a test declared in advance and run on new
+  evidence, such as the coastal winds of step 5, or after the CHAZ team answers our question about
+  its stored errors ([intensity.ipynb](intensity.ipynb)).
 - **Coastal winds in the maps.** CLIMADA builds each wind field from the track's intensity
   interpolated between records, the same reading as the first-crossing rule, so the maps' coastal
   winds may carry the landfall shortfall. At step 5, compare CLIMADA's coastal winds from our CHAZ
