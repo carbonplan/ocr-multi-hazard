@@ -142,7 +142,9 @@ def steering_factor(a: xr.DataArray) -> xr.DataArray:
 # default first; normalization: see meanstd_for
 OPTIONS = {
     'steering': ('lower', 'diagonal'),
-    'land': ('shared', 'separate', 'fine'),
+    'land': ('shared', 'separate', 'fine', 'half'),
+    'landchange': ('next', 'step'),
+    'pi': ('all', 'nonzero'),
     'normalization': ('model', 'tutorial', 'port', 'env', 'training'),
     'genesis': ('tcgi', 'calibrated'),
     'intensity': ('tutorial', 'refit', 'refit-pi', 'refit-basin'),
@@ -184,18 +186,28 @@ class gv:
     steering = 'lower'
     # 'shared': get_predictors writes the 300 km land mean and then the centre cell into one array
     # that landmask and landmaskMean share, as the public code does, so the intensity model reads
-    # the centre cell; 'separate' keeps the mean in its own array, as the regressions were fit on;
-    # 'fine' is 'shared' with the centre value read at the storm's own position on the 1/12-degree
-    # mask instead of one sample per 2-degree cell, so open water near a coast stays water
+    # the centre cell; 'separate' keeps the mean in its own array; 'fine' is 'shared' with the
+    # centre value read at the storm's own position on the 1/12-degree mask instead of one sample
+    # per 2-degree cell, so open water near a coast stays water; 'half' is 'separate' with the
+    # mean taken over half-degree cells (half_degree_land), the closest of these to the land
+    # values in the observed-track file the regressions were fit on
     land = 'shared'
-    # land in the intensity model (ocean -1, land 0). get_predictors writes the
-    # mean over cells within landRadius km and then the centre-cell value into
-    # one array that bt.landmask and bt.landmaskMean share, as upstream CHAZ
-    # does (CHAZvBeta/src/module_GenBamPred.py), so everything below reads the
-    # centre cell of the 2 degree mask and landRadius and landSwitch have no
-    # effect. The land regression applies unless the value is above
-    # landThreshold at either end of a step; its land-change predictor is
-    # scaled by landDelta.
+    # where the land regression's land-change predictor ends: 'next' reads the node after the
+    # 12-hour step's end, as the public code does; 'step' reads the step's end, as the
+    # regressions were fit on
+    landchange = 'next'
+    # potential intensity (PI) averaged over the cells within 500 km of a storm: 'all' includes
+    # the cells where PI is 0 (those the PI field's ocean mask excludes, and some ocean cells),
+    # as the public code does; 'nonzero' leaves them out unless every cell is 0. Neither wraps
+    # across 0 degrees longitude, as the public code doesn't
+    pi = 'all'
+    # land in the intensity model (ocean -1, land 0). With land 'shared' or 'fine',
+    # get_predictors writes the mean over cells within landRadius km and then the
+    # centre value into one array that bt.landmask and bt.landmaskMean share, as
+    # upstream CHAZ does (CHAZvBeta/src/module_GenBamPred.py), so everything below
+    # reads the centre value and landRadius and landSwitch have no effect. The
+    # land regression applies when the value is above landThreshold at either
+    # end of a step; its land-change predictor is scaled by landDelta.
     landRadius = 300.0
     landThreshold = -0.5
     landSwitch = 'mean'
@@ -211,7 +223,7 @@ class gv:
     # error pool by ring PI (error_pool_pi); 'refit-basin' splits it by basin as well
     intensity = 'tutorial'
     fit = '1981-2012'  # years of the observed tracks the refit variants were fit on
-    llon = llat = lldmask = ldmask = None
+    llon = llat = lldmask = ldmask = halfmask = None
 
 
 def _load_landmask():
@@ -219,6 +231,29 @@ def _load_landmask():
         gv.llon, gv.llat, lldmask = get_landmask()
         gv.ldmask = lldmask[-12::-24, ::24]
         gv.lldmask = lldmask[::-1, :]
+        gv.halfmask = half_degree_land(lldmask)
+
+
+HALF_DEGREE_LAND_CELLS = 3
+
+
+def half_degree_land(mask: np.ndarray) -> np.ndarray:
+    """Land (0) and ocean (-1) on half-degree cells, rows south to north, from the 1/12-degree
+    mask (rows north to south). A cell is land when at least HALF_DEGREE_LAND_CELLS of its 36
+    mask cells are: of 1 to 4, the count whose 300 km mean is closest to the observed-track
+    file's landmaskMean at its near-land positions of 1982-1998, the years of the fit."""
+    cells = (mask[::-1] == 3).reshape(360, 6, 720, 6).sum(axis=(1, 3))
+    return np.where(cells >= HALF_DEGREE_LAND_CELLS, 0.0, -1.0)
+
+
+def half_degree_land_mean(lat: float, lon: float) -> float:
+    """Mean of gv.halfmask over the cells centred within landRadius km of a point."""
+    lats, lons = np.arange(-89.75, 90, 0.5), np.arange(0.25, 360, 0.5)
+    rows = np.abs(lats - lat) <= gv.landRadius / 110
+    row_lats = lats[rows][:, None]
+    dlon = (lons - lon + 180) % 360 - 180
+    dx = 2 * np.pi * 6371.0 * np.cos(row_lats / 180 * np.pi) / 360 * dlon
+    return gv.halfmask[rows][np.hypot(dx, 110 * (row_lats - lat)) <= gv.landRadius].mean()
 
 
 yearTC = None
@@ -268,6 +303,10 @@ def apply_options(options: dict[str, str]) -> None:
         setattr(gv, key, options.get(key, choices[0]))
     if gv.intensity != 'tutorial' and gv.land != 'fine':
         raise ValueError(f'intensity={gv.intensity} was fit on the land values of land=fine')
+    if gv.intensity != 'tutorial' and gv.landchange != OPTIONS['landchange'][0]:
+        raise ValueError('a refit always ends the land change at the step; landchange has no use')
+    if gv.intensity != 'tutorial' and gv.pi != OPTIONS['pi'][0]:
+        raise ValueError(f'intensity={gv.intensity} was fit on PI averages that include zeros')
     if gv.intensity == 'tutorial' and gv.fit != OPTIONS['fit'][0]:
         raise ValueError('fit chooses the years of a refit; intensity=tutorial has none')
 
@@ -643,6 +682,13 @@ def argminDatetime(time0, time):
     return n0
 
 
+def pi_mean(cells: np.ndarray) -> float:
+    """The PI of the cells around a storm, averaged as gv.pi says."""
+    if gv.pi == 'nonzero' and (cells != 0).any():
+        cells = cells[cells != 0]
+    return np.mean(cells)
+
+
 def get_predictors(iiS):
     iS = np.int_(iiS.mean(keepdims=True)[0])
     if bt.StormYear[iS] == yearTC:
@@ -666,7 +712,7 @@ def get_predictors(iiS):
 
                 var, radius1, radius2 = date_interpolation(bt.Time[it, iS], PIVmax), 0, 500
                 ring = (distance <= radius2) & (distance >= radius1) & (var == var)
-                bt.PIwspdMean[it, iS] = np.mean(var[ring])
+                bt.PIwspdMean[it, iS] = pi_mean(var[ring])
                 bt.PIwspd[it, iS] = var[j0, i0]
 
                 var, radius1, radius2 = date_interpolation(bt.Time[it, iS], u), 200, 800
@@ -692,6 +738,10 @@ def get_predictors(iiS):
                 bt.landmask[it, iS] = var[j0, i0]
                 if gv.land == 'fine':
                     bt.landmask[it, iS] = fine_land(bt.StormLat[it, iS], bt.StormLon[it, iS])
+                elif gv.land == 'half':
+                    bt.landmaskMean[it, iS] = half_degree_land_mean(
+                        bt.StormLat[it, iS], bt.StormLon[it, iS]
+                    )
     return iS
 
 
@@ -911,9 +961,9 @@ def getPrediction_v0input_result(
             elif var in 'dVdt':
                 rvar = dvdt
             elif var in 'landmaskMean':
-                # the public code reads land one node past the step's end; the refit was fit on
-                # the change over the step itself
-                end = it + lT + 1 if gv.intensity == 'tutorial' else it + lT
+                # the refits were fit on the change over the step itself
+                past_end = gv.intensity == 'tutorial' and gv.landchange == 'next'
+                end = it + lT + past_end
                 rvar = gv.landDelta * (getattr(bt, var)[end, index] - getattr(bt, var)[it, index])
             elif var in 'StormMwspd2':
                 rvar = (getattr(bt, 'StormMwspd')[it, index]) ** 2
@@ -1239,6 +1289,8 @@ def provenance(year, realization, seed, ratio, n_members, tcgi_name) -> dict:
         'beta_drift_uv_ms': f'{gv.uBeta}, {gv.vBeta}',
         'steering_noise': gv.steering,
         'land_mean': gv.land,
+        'land_change_end': gv.landchange if gv.intensity == 'tutorial' else 'step',
+        'pi_mean': gv.pi,
         'genesis': gv.genesis,
         'intensity_regressions': gv.intensity,
         'result_w_sha256': store._hash(intensity_file('result_w.nc')),

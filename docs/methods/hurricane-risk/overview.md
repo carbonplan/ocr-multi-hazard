@@ -16,9 +16,10 @@ checked.
 3. **Tracks and intensity** (ERA5 1981–2019 runs done, with the public code's settings). Run CHAZ.
 4. **Climate models** (one model so far). Repeat steps 1 to 3 with CMIP6 fields, bias-correcting the
    fields TCGI is computed from toward ERA5.
-5. **Wind fields and hazard maps** (not started). Turn each synthetic track into a wind field with
-   CLIMADA, then into return-period wind maps.
-6. **Damage** (not started). Apply a damage curve to the hazard maps.
+5. **Wind fields and hazard maps** (not started). Use CLIMADA to turn each synthetic track into a
+   wind field. Make return-period wind maps from those wind fields.
+6. **Damage** (not started). Apply a damage curve to each storm's winds, then combine the damage
+   across storms using how often each one occurs.
 
 Each step is a module of `ocr.risks.hurricane`, run as `python -m ocr.risks.hurricane.<module>`;
 `--help` prints the module's description and its commands.
@@ -32,26 +33,16 @@ Where things stand:
   time at high latitudes (13.2 times observed south of 30°S) ([intensity.ipynb](intensity.ipynb)).
 - **Against the CHAZ team's tracks.** The CHAZ team shared 40 files of tracks they made with CHAZ
   on ERA5, without the settings. We use all 40 together, but don't know whether they come from one
-  run. In the North Atlantic, the tracks of their members that reach 34 kt cross
-  the US coast about as often as ours. Their storms weaken faster, and our run makes 1.30 times
-  their US hurricane landfalls. One possible cause is the intensity model's normalization file. It
-  sets the means and standard deviations of both the predictors and the 12-hour wind change the
-  model predicts. The tutorial's code reads `coefficient_meanstd.nc`. The tutorial also ships
-  `observed_data.nc`, which closely matches the tutorial's track sample for the years the model's
-  coefficients were fit on. Changing only the normalization file to
-  `observed_data.nc` brings our run close to the CHAZ team's on several North Atlantic measures,
-  including US hurricane landfalls (0.45 of observed, against 0.46 in theirs). Our
-  ERA5-built normalization, which we calculated from ERA5 along observed storm tracks by adapting the
-  public code's `getMeanStd.py`, comes about as close (0.44 of observed). Both runs have the same tracks as our default run and differ from it only in the
-  normalization file. We don't know which normalization their files used, and other inputs or settings
-  may differ too (Status below).
-- **The open decision.** Which normalization our runs should read: the tutorial's
-  `coefficient_meanstd.nc`, `observed_data.nc`, our ERA5-built normalization, or the output of
-  `getMeanStd.py` itself for ERA5. Against IBTrACS, `observed_data.nc` improves some measures and worsens
-  others, and it lowers US hurricane landfalls to 0.45 of observed. Our runs keep
-  `coefficient_meanstd.nc` until this is settled. It is one of our main questions for the
-  CHAZ team.
-- **Next.** Settle which normalization to use, then turn the tracks into wind fields (step 5).
+  run. They also have too few US hurricane landfalls (0.46 of observed). Our run makes 1.30 times as
+  many, and its storms weaken more slowly ([tracks.ipynb](tracks.ipynb)).
+- **What the intensity model was fit on.** Four settings in the default run give the intensity model
+  inputs that are further from its fit than another choice does. Changing all four brings the inputs
+  closer to the fit and lowers the 12-hour prediction error (RMSE) for later years, but US hurricane
+  landfalls fall from 0.60 to 0.56 of observed ([details](#what-the-intensity-model-was-fit-on)).
+- **Open decisions.** Whether to make those four changes the default, and whether and how to
+  correct the low US landfalls before making the final hazard maps.
+- **Next.** Turn the tracks into wind fields (step 5). Before the final runs and maps, we need to
+  make both decisions, fix the random seed and check the track ends ([caveats](#cost-and-caveats)).
 
 ## Approach
 
@@ -103,7 +94,10 @@ ERA-Interim along the observed tracks of 1981–1999, with the land term a 0.5°
 over 300 km, and draw the random error from the regression's errors on observed steps that start at
 a similar wind. The nine ocean coefficients in the tutorial data differ from their Table 2 by at
 most 0.044 ([intensity.ipynb](intensity.ipynb), section 3); the near-land coefficients differ more.
-The tutorial data also hold the observed tracks of 1981–2012.
+The tutorial data also hold the observed tracks of 1981–2012. Refitting the
+coefficients on the predictors stored with those tracks reproduces the shipped ones with 1982–1998,
+but not with 1981–1999, the fit years Lee et al. (2016) give
+([fit-match.ipynb](fit-match.ipynb)).
 
 `ocr.risks.hurricane.chaz` ports the public CHAZ code ([cl3225/CHAZ](https://github.com/cl3225/CHAZ))
 and runs it as batch jobs on Coiled cloud machines. Its defaults follow the
@@ -114,20 +108,17 @@ main ones:
   (`lower`) uses the full lower Cholesky factor that the tutorial's forcing files hold; the
   tutorial's notebook code transposes that factor, which leaves CHAZ reading only its diagonal. The
   CHAZ team's ERA5 tracks are consistent with the diagonal version.
-- `--land fine` reads the land term at the storm's position on the tutorial's 1/12° land mask, and
-  `--land separate` reads the 300 km land mean the regression was fit on. The default (`shared`)
-  reads the 2° mask cell the storm is in, as the public code does.
+- `--land`, `--landchange`, `--pi` and `--normalization` change the intensity model's inputs. The
+  settings closer to the fit are [compared below](#what-the-intensity-model-was-fit-on). Two more
+  land options are `--land separate`, which averages the 2° mask within 300 km, and `--land fine`,
+  which reads the 1/12° mask at the storm's position. `--normalization port` reads the ERA5-built
+  normalization, which we calculated along the observed tracks with our version of the public code's
+  `getMeanStd.py`.
 - `--intensity refit` uses intensity regressions refit on our ERA5 environment along the tutorial's
   observed tracks. `refit-pi` and `refit-basin` also change how the random error is drawn: from
   observed steps with similar PI, and for `refit-basin` also in the same basin. We tested these
   options but don't use them. The default (`tutorial`) uses the coefficients shipped with the public
   code.
-- `--normalization training` reads the intensity model's normalization from the
-  tutorial's `observed_data.nc`, which closely matches the tutorial's track sample for the years
-  the shipped coefficients were fit on. `--normalization port` reads our ERA5-built normalization,
-  which adapts the public code's `getMeanStd.py`. It keeps the translation speeds stored in the tutorial's track file, where the script recalculates
-  them, and uses that one global file, where the script reads five basin files. The default reads
-  the tutorial's `coefficient_meanstd.nc`, as the public code does.
 
 The notebooks count US landfalls by the first-crossing rule of
 [Emanuel (2025)](https://doi.org/10.1088/2752-5295/add9ba), which
@@ -152,10 +143,10 @@ ERA5 track set the CHAZ team shared with us (all 40 files, each with 40 members)
 [intensity.ipynb](intensity.ipynb) compares the land and intensity options with IBTrACS around the
 globe.
 
-Our ERA5 runs use the public code's settings, which are what `chaz` uses with no options. Their
-intensity model follows Lee et al. (2016), the model Meiler et al. (2026) cite for the hazard maps
-we compare against, and the climate-model runs keep it, as Lee et al. (2020) and Fosu et al. (2024)
-do. intensity.ipynb tests the options against it with the two measures of Lee et al. (2018), who
+Our default ERA5 run uses the public code's settings, which are what `chaz` uses with no options. Its
+intensity model follows Lee et al. (2016), which Meiler et al. (2026) cite for the hazard maps we
+will compare ours with. Our climate-model runs use the same model, as Lee et al. (2020) and Fosu et
+al. (2024) do. intensity.ipynb tests the options against it with the two measures of Lee et al. (2018), who
 built CHAZ: where each observed count ranks among a run's 400 realizations, and Lee et al.'s t
 statistic. The test applies them to 39 counts of landfalls and time at strength around the globe,
 over 2000–2019, with the refits fit on 1981–1999.
@@ -179,11 +170,10 @@ For a CMIP6 model, the four TCGI input fields (vorticity, shear, PI and the mois
 bias-corrected toward ERA5 before computing TCGI: the model's monthly climatology for 1981–2010 is
 replaced by ERA5's. The fields for tracks and intensity, including the PI the intensity model reads,
 are used as the model gives them, with the intensity predictors normalized for the model (Fosu et
-al. 2024 describe normalizing by each model's tropical mean). Ours shifts and scales the shipped
-normalization by how the predictors differ between the model and ERA5 along the observed tracks
-([cmip.ipynb](cmip.ipynb)). The shipped normalization here is the tutorial's
-`coefficient_meanstd.nc`; if the CHAZ team's answer moves ERA5 runs to another normalization
-(Status below), the climate-model normalization and its runs need redoing on that base.
+al. 2024 describe normalizing by each model's tropical mean). Our climate-model normalization starts
+from the tutorial's `coefficient_meanstd.nc`, then shifts and scales it by how the predictors differ
+between the model and ERA5 along the observed tracks ([cmip.ipynb](cmip.ipynb)). If the ERA5 default
+changes, the climate-model normalization and runs need to be updated too.
 [Camargo et al. (2025)](https://doi.org/10.1175/JCLI-D-24-0629.1)
 compute a model's monthly climatology from its ensemble mean; our bias correction uses the one
 member we run. `ocr.risks.hurricane.cmip` and
@@ -200,20 +190,42 @@ from another CMIP6 archive.
 
 The plan follows [Meiler et al. (2026)](https://doi.org/10.1038/s41597-025-06452-0). CLIMADA's
 parametric wind model ([Aznar-Siguan and Bresch 2019](https://doi.org/10.5194/gmd-12-3085-2019))
-turns each synthetic track into a wind field, a per-basin frequency correction matches observed
-storm counts, and the result is return-period wind maps. [Lee et al. (2023)](https://doi.org/10.1029/2023EF003539)
-adjust frequency differently: they rescale each year's basin count, and for regional risk they
-apply a factor at each of a set of line gates so that the rate of storms above 40 kt crossing each
-gate matches the observed rate. Meiler et al.'s published maps
-([data](https://doi.org/10.5061/dryad.qfttdz0vz)) are the comparison target.
-[Meiler et al. (2025)](https://doi.org/10.1126/sciadv.adn4607) attribute the uncertainty in future
-tropical-cyclone risk estimates to its sources.
+turns each synthetic track into a wind field, the storm's peak wind at each location. Meiler et al.
+weight the storms so that the baseline number of storms a year in each basin matches the observed
+1980–2018 average. They use the same weights for every period and scenario, so the number of storms
+can still change in a future climate. The return-period wind maps combine the wind fields of all the
+storms, using these weights. Step 6 needs each storm's winds, so we will either save them or
+calculate damage as each wind field is made.
+
+[Lee et al. (2023)](https://doi.org/10.1029/2023EF003539) adjust each year's storm count in a basin
+using the means and standard deviations of the observed and
+historical simulated counts. For regional risk, they choose a set of lines, called gates, and apply
+a factor at each one so that storms above 40 kt cross it as often as observed.
+
+We will compare our maps with the ones Meiler et al. (2026) published
+([data](https://doi.org/10.5061/dryad.qfttdz0vz)), which show the winds for six return periods
+(10 to 1,000 years). [Meiler et al. (2025)](https://doi.org/10.1126/sciadv.adn4607) break down the
+uncertainty in future tropical-cyclone risk estimates by source.
 
 ### 6. Damage (not started)
 
-The damage curve is not yet chosen.
+We will apply the damage curve to each storm's peak wind at each location. In CLIMADA, the curve
+gives the share of value lost, which is multiplied by the value at that location to get the damage
+([Aznar-Siguan and Bresch 2019](https://doi.org/10.5194/gmd-12-3085-2019)). CLIMADA then combines
+the damage in two ways:
+
+- **Across storms, for average annual damage at each location.** Each storm's damage is weighted by
+  how often the storm occurs.
+- **Across locations, for each storm's total damage.** Together with how often each storm occurs,
+  the totals show how often regional damage of a given size occurs. The return-period maps can't
+  give this, because the 100-year winds at different locations may come from different storms.
+
+How often each storm occurs includes any frequency correction from step 5. The damage curve is not
+yet chosen.
 
 ## Status and open questions
+
+### The default run against observations
 
 Where the ERA5 run with the public code's settings stands against IBTrACS
 ([intensity.ipynb](intensity.ipynb), [landfall.ipynb](landfall.ipynb)):
@@ -240,10 +252,11 @@ Where the ERA5 run with the public code's settings stands against IBTrACS
 
 In UKESM1-0-LL, US Atlantic and Gulf hurricane landfalls in 2081–2100 are 0.64 of those in
 1995–2014 with TCGI-CRH and 0.31 with TCGI-SD ([cmip.ipynb](cmip.ipynb)). The UKESM runs use the
-public code's settings, as the ERA5 runs do.
+public code's settings, as the default ERA5 run does.
 
-Against the CHAZ team's ERA5 set ([tracks.ipynb](tracks.ipynb)), which we were given without the
-settings behind it:
+### The default run against the CHAZ team's tracks
+
+[tracks.ipynb](tracks.ipynb) compares them:
 
 - **Tracks.** They cross the US coast about as often as ours. Of our members that reach 34 kt in the North Atlantic, 38.2% have tracks
   that cross the US coast, against 37.2% of theirs.
@@ -253,40 +266,77 @@ settings behind it:
   against 26.3% of ours. Over open water after their peak, theirs weaken 0.5 to 0.8 kt per 12 hours
   faster. Neither the diagonal steering noise their tracks are consistent with nor the 300 km land
   mean explains this (sections 1–3 of the notebook).
-- **The normalization.** It may explain part of the difference. CHAZ standardizes each
-  intensity predictor with a mean and standard deviation before applying its coefficients, then uses
-  the mean and standard deviation of the 12-hour wind change to turn the result into knots. The
-  normalization file holds all of these. The tutorial's code reads `coefficient_meanstd.nc`. The tutorial also ships `observed_data.nc`, which matches the sample
-  the coefficients were fit on to within 1.4%; the code reads it but does not use it
-  ([intensity.ipynb](intensity.ipynb), section 3). With `observed_data.nc`
-  (`--normalization training`), our run makes 0.612 US hurricane landfalls a year, scaled as
-  above. The CHAZ team's set makes 0.628, and our run with the tutorial's file 0.815. The intensity
-  model has stopped 33% of its crossing members before the crossing, and over open water after the
-  peak it weakens about as fast as theirs (section 5 of the notebook). Our ERA5-built
-  normalization comes about as close: 0.601 US hurricane landfalls a year, and
-  35.5% of its crossing members stopped before the crossing, the same share as in their set. Twelve hours
-  after a hurricane landfall, the median member keeps 0.748 of its landfall wind in their set, 0.835
-  in our default run, 0.782 with `observed_data.nc` and 0.776 with the ERA5-built
-  normalization. Which one is closer depends on the measure (section 5 of the notebook).
-- **What still differs.** Around the globe the training normalization moves our run toward the
-  CHAZ team's set but not all the way: hurricane time south of 30°S is 10.1 times observed, against
-  13.2 with the tutorial's file, 9.3 with the ERA5-built normalization and 5.8 in their set. Both
-  also overshoot the storm count: 95.7 storms a year reach 34 kt with the training normalization and
-  93.6 with the ERA5-built one, against 85.0 with the tutorial's
-  file, 88.6 observed and 88.1 in their set ([intensity.ipynb](intensity.ipynb), sections 1 and 6).
 
-So these comparisons don't show which normalization the CHAZ team's files used, and other inputs or
-settings may differ. An initial check of one of their files suggests two that do: PI near land, and
-whether tracks continue past the end of the year (questions below). That
-check is not in a notebook yet, so it can't be reproduced from this repository.
+### What the intensity model was fit on
 
-Against IBTrACS the choice cuts both ways. Lee et al.'s t statistic measures each count's simulated
-minus observed mean in pooled standard deviations, so a lower |t| is better. Over 2000–2019, the
-training normalization lowers the mean |t| over our 39 counts from 0.638 to 0.551 but raises the
-median from 0.419 to 0.514. The ERA5-built normalization gives 0.523 and 0.498. Over
-1981–2019 both lower the high-latitude excess. They also lower US hurricane landfalls from 0.60 of observed, to
-0.45 with the training normalization and 0.44 with the ERA5-built one. We keep `coefficient_meanstd.nc` until the
-normalization is settled.
+[fit-match.ipynb](fit-match.ipynb) compares the default run, which follows the public code, with the
+predictors stored in the tutorial's observed-track file. Refitting the coefficients on those
+predictors for 1982–1998 reproduces the shipped ones. This refit is only a check and is separate
+from the `--intensity refit` option. It shows which normalization and land-change end the fit used.
+The 0.5° land average follows Lee et al. (2016), with our own mask. Leaving zeros out of the PI
+average brings it much closer to the stored values, but we don't know exactly how the fit averaged
+PI.
+
+The normalization file holds the means and standard deviations that scale the predictors and the
+12-hour wind change. The model has one regression over water and another for steps near land. The
+land change is the change in the land value along the track, and only the land regression uses it.
+
+| Setting | Default | Closer to the fit | What the checks show |
+|---|---|---|---|
+| Normalization file | `coefficient_meanstd.nc` | `observed_data.nc` (`--normalization training`) | the 1982–1998 refit reproduces the means and standard deviations in `observed_data.nc`, but not those in `coefficient_meanstd.nc` |
+| PI average within 500 km of the storm | includes cells where PI is 0 | leaves them out unless every cell is 0 (`--pi nonzero`) | where only some cells are 0 and land is nearby, the mean gap to the stored PI for 1982–2012 falls from 40 to 4 kt; where every cell is 0 (259 positions), both averages are 0 but the stored PI averages 99 kt |
+| Land value (ocean is -1, land is 0) | the 2° cell the storm is in | the average within 300 km over 0.5° cells (`--land half`) | near land in 1999–2012, the mean gap to the stored values falls from 0.209 to 0.010 |
+| End of the land change | 6 hours after the 12-hour step | the end of the step (`--landchange step`) | ending it with the step reproduces the shipped land coefficients, but ending it 6 hours later doesn't |
+
+Together, the four changes lower the 12-hour prediction error (RMSE) for 1999–2012, after the
+refit's years, from 8.68 to 8.34 kt overall. Over steps where the stored land values call for the
+land regression, they lower it from 12.03 to 10.63 kt. The mean error over all steps goes from -0.07
+to -0.22 kt. Over land steps it falls from 3.57 to 0.01 kt, but that leaves out each track's last
+land step, which we can't score the default on. Including those steps, it is 0.67 kt with all four
+changes.
+
+Our three runs in the next table have the same tracks and differ only in the intensity model. The
+results are for 1981–2019 unless marked. US landfalls are per year, scaled to the observed North
+Atlantic storm count:
+
+| | Default | `observed_data.nc` only | All four changes | CHAZ team | Observed |
+|---|---|---|---|---|---|
+| US hurricane landfalls | 0.815 | 0.612 | 0.766 | 0.628 | 1.359 |
+| US major-hurricane landfalls | 0.171 | 0.114 | 0.174 | 0.124 | 0.256 |
+| US landfalls, ≥34 kt | 2.741 | 2.348 | 2.457 | 2.219 | 3.077 |
+| Storms a year worldwide, ≥34 kt | 85.0 | 95.7 | 92.5 | 88.1 | 88.6 |
+| Hurricane time south of 30°S, × observed | 13.2 | 10.1 | 10.3 | 5.8 | 1 |
+| Among North Atlantic members that reach 34 kt and whose track crosses the US coast, share whose wind ends first | 0.263 | 0.333 | 0.320 | 0.355 | – |
+| Wind 12 hours after a hurricane landfall ÷ wind at the first hour on land (median, members that still have wind) | 0.835 | 0.782 | 0.790 | 0.748 | 0.627 |
+| Mean (median) \|t\| over 39 counts, 2000–2019 | 0.638 (0.419) | 0.551 (0.514) | 0.479 (0.460) | 0.565 (0.560) | – |
+
+The t statistic, from Lee et al. (2018), is the simulated minus observed mean in pooled standard
+deviations, so a smaller |t| is closer to observed. We added |t| to
+the comparison in fit-match.ipynb after seeing the other results for the run with `--pi nonzero` and
+`observed_data.nc`, but before the run with all four changes.
+
+- **US landfalls.** With all four changes, US hurricane landfalls fall further below observed, and
+  they fall in each of the 10 sets of tracks. Landfalls at 34 kt and above also fall, and major
+  landfalls stay about the same. fit-match.ipynb also has a run with only `--pi nonzero`, and one with
+  `--pi nonzero` and `observed_data.nc`. Across its five runs, US hurricane landfalls range from 0.61
+  a year (`observed_data.nc` only) to 0.92 (`--pi nonzero` only), and none removes the shortfall. We
+  don't know its cause.
+- **Other results.** Together, the four changes reduce hurricane time at high latitudes, but it is
+  still far above observed. The number of storms worldwide goes from 3.6 a year below observed to
+  3.9 above. For 2000–2019, the mean |t| improves but the median gets worse. For 1981–2019, both
+  improve.
+- **Why make all four changes.** They bring the inputs closer to the fit and lower the prediction
+  error, even though US hurricane landfalls fall further below observed. We don't choose settings by
+  which run has the most landfalls. The run with 0.92 a year uses `coefficient_meanstd.nc`, which
+  doesn't match the fit. The four changes don't match the fit exactly either: our 0.5° mask probably
+  differs from the fit's, and leaving out zero PI is only an approximation.
+- **The CHAZ team's settings.** These results don't show which settings the team used. With
+  `observed_data.nc` alone, our run makes about as many US hurricane landfalls as theirs, but has more
+  storms worldwide and more hurricane time south of 30°S. Another run, with the ERA5-built
+  normalization, also makes about as many (0.601; [tracks.ipynb](tracks.ipynb), section 5). That
+  normalization includes the cells where PI is 0, and we don't use it.
+
+### Cost and caveats
 
 An ERA5 run of 1981–2019, with 10 sets of tracks and 40 intensity members per track, costs about $0.30–0.40
 on Coiled.
@@ -303,6 +353,19 @@ Caveats:
   tests of lifetime-maximum intensity and 6-hour intensity change to the North Atlantic for that
   reason. The counts of time at strength elsewhere in intensity.ipynb's test, and the high-latitude
   ratios above, rest on those estimates.
+- **Reproducing the tracks.** The random seed alone doesn't determine a run's tracks. Each worker
+  sets the seed and then loads its inputs, and the loading can draw from the same random generator
+  that makes the steering noise. Our Coiled runs have matching tracks, but a run on another machine
+  can make different storms. This needs to change before the final runs.
+- **The end of a track.** Positions past a track's end hold land-mask values left over from the
+  tracking step, and the intensity model can read them. On the track itself, this can directly
+  change the wind at the last point of some tracks with `--landchange step`, or at the last two with
+  the default. The model can also calculate winds past the end. CHAZ uses those when it decides
+  whether to keep a whole member (it must reach 35 kt early on and never exceed 300 kt), so the
+  effect may go beyond the last points. We found this in the code and haven't measured the effect on
+  our results, so we need to check it before the final runs.
+
+### Open items and questions
 
 Open:
 
@@ -323,13 +386,12 @@ Open:
   run with CLIMADA run the same way on IBTrACS (Meiler et al.'s maps, also from CHAZ through CLIMADA,
   cannot test this). If they fall short, the fix depends on the cause: for the 12-hourly
   interpolation, hold the wind at its last offshore value until the crossing; for CHAZ's weakening
-  over land, change the land term (`--land separate`, which reads the 300 km land mean that Lee et
-  al. (2016) fit the regression on).
+  over land, change how it handles land.
 - **Storm counts.** Whether the late-1990s rise in ERA5's PI, which carries the step in TCGI, is a
   change in the tropical oceans or in ERA5, and how much the step moves the tests that fit on one
   half of 1981–2019 and score on the other.
-- **Where storms form.** Once the normalization is settled, test whether adjusting where CHAZ starts
-  storms fixes the regional errors.
+- **Where storms form.** Once the intensity settings are chosen, test whether adjusting where CHAZ
+  starts storms fixes the regional errors.
 - **SSP3-7.0 winds.** Another source for the daily winds (section 4).
 - **Unphysical values after the bias correction.** We clip a corrected field at its physical bound.
   The public TCGI code (`cal_TCGI_v2_part2.ipynb`, step 3) replaces negative shear, PI and CRH with
@@ -337,25 +399,27 @@ Open:
   negative in cells holding 3.6–5.6% of TCGI-CRH ([cmip.ipynb](cmip.ipynb), section 1), so the
   choice can move the index; follow the public code.
 - **Questions for the CHAZ team.** The ERA5 track files they shared are dated June 2024, which
-  may not be when the tracks were made. We don't know whether all 40 files come from the same run,
-  or whether they are the tracks behind Meiler et al.'s published wind fields.
+  may not be when the tracks were made.
   - Whether all 40 files come from one run with the same settings (we use them together), when it was made, and whether
     Meiler et al.'s wind fields or John et al.'s (2026) tests used it.
-  - Which normalization file or values the shared ERA5 set used, and which you recommend for
-    ERA5 runs today. With the tutorial's `coefficient_meanstd.nc`, our run makes 1.30 times that
-    set's US hurricane landfalls. With `observed_data.nc`, or with our ERA5-built normalization
-    (adapted from `getMeanStd.py`), it makes about as many as that set, so landfall counts don't show
-    which file that set used. The tutorial notebooks read the
-    `coefficient_meanstd.nc` that comes with the tutorial. `CHAZvBeta` reads a file of that name
-    from the forcing's pre-processing folder, where `getMeanStd.py` builds it from the forcing along
-    the observed tracks.
+  - Whether they expect CHAZ to make this few US hurricane landfalls, and whether and how they correct
+    for that before estimating risk. Scaled to the observed North Atlantic storm count, the shared
+    set makes 0.46 of the observed number.
+  - Which normalization file the shared ERA5 set used, and which they recommend for ERA5 runs today.
+    The shipped coefficients go with the tutorial's `observed_data.nc`, but the tutorial notebooks
+    use its `coefficient_meanstd.nc`. `CHAZvBeta` (part of the public code) reads a file of that name
+    that `getMeanStd.py` builds from the forcing along the observed tracks.
   - Which tracks and forcing produced the tutorial's `coefficient_meanstd.nc`. Its mean translation
     speed is close to the speed `getMeanStd.py` recomputes. But its PI-minus-wind predictor (mean
-    30 kt, standard deviation 70 kt) matches neither our ERA5 along the tracks (76 and 44 with our
-    adaptation of the script) nor `observed_data.nc` (85 and 44). The script reads five basin track
-    files; the tutorial has three, without `bt_atl.nc` and `bt_sh.nc`.
+    30 kt, standard deviation 70 kt) matches neither `observed_data.nc` (85 and 44) nor the
+    ERA5-built normalization (76 and 44). The script reads five basin track files; the tutorial has
+    three, without `bt_atl.nc` and `bt_sh.nc`.
+  - How the fit averaged PI within 500 km, and whether their runs do the same. The public code
+    includes missing cells as zeros. Leaving out the zeros is much closer to the stored values, but
+    not where every cell is 0.
   - Which PI field, units, mask and averaging produced `PIWspd` in the shared ERA5 files, and
-    whether the intensity model read those values. We checked one file, for 2017 only. Its values
+    whether the intensity model read those values. We checked one file, for 2017 only
+    (this check isn't in a notebook). Its values
     are labelled m/s but match ours in knots. Near land they are generally higher than our average
     within 500 km of the storm, which is what our intensity model reads. Our PI fields and the
     tutorial's are 0 in cells their ocean mask excludes, and our average includes those zeros.
@@ -369,25 +433,29 @@ Open:
     shear level), the intensity coefficients, the stored errors the intensity model draws from, the
     land term, the steering covariance and the seeding ratio. With `observed_data.nc` our run brings more storms to 34 kt and keeps
     more hurricane time at high latitudes than that set.
-  - Whether Lee et al. (2016)'s Table 2 near-land row is misprinted. A 1981–1999 refit on the
+  - Whether Lee et al. (2016)'s Table 2 near-land row is misprinted. A 1982–1998 refit on the
     tutorial's tracks reproduces `result_l.nc`, which matches the row's first six coefficients but
     not its last four.
   - Which shear level the TCGI coefficients were fit with: Camargo et al. (2025, supplement) give
-    850–250 hPa, and Fosu et al. (2024) print 200–850 hPa for the same coefficients, as do Dirkes
-    et al. (2023) for their reanalysis fits. The tutorial's 2017 TCGI reproduces only with 250 hPa.
-  - Which land term production runs use. Lee et al. (2016) fit on a 0.5° land mask averaged over
-    300 km; the public code overwrites that mean with the 2° cell the storm is in.
+    850–250 hPa, and Fosu et al. (2024) print 200–850 hPa for the same coefficients, as do Dirkes et
+    al. (2023) for their reanalysis fits. We can reproduce the tutorial's 2017 TCGI only with 250
+    hPa.
+  - Which land term they use in production runs. Lee et al. (2016) fit on a 0.5° land mask averaged
+    over 300 km; the public code overwrites its 300 km mean, over a 2° mask, with the 2° cell the
+    storm is in. Also, whether the land change should end 6 hours after the 12-hour step, as it does
+    in the public code, or at the end of the step, as it did in the fit.
   - How the per-track frequency parameter of John et al. (2026) is computed, and whether we can
     use it. It adjusts tracks to observed landfall statistics; we count landfalls on land and in
     four US coastal regions, not on gates ([landfall.ipynb](landfall.ipynb)).
   - How each climate model's normalization is built (Fosu et al. describe each model's tropical
     mean; the public code uses the observed tracks), and whether the genesis bias correction uses
     the ensemble-mean climatology, as Camargo et al. (2025) do, or the downscaled member's.
-  - Whether the TCGI coefficients were fit with the 273.3 offset. The tutorial's TCGI uses it. Fosu
-    et al. (2024) cite Dirkes et al. (2023) for the ERA5 index, but Dirkes et al. fit on 1980–2016
-    and the coefficients are for 1981–2010, and neither paper says how the saturated water vapour
-    path was computed. And whether keeping the coefficients after the March 2026 change to 273.15
-    was intended. The offset moves the global TCGI by about 5%, which the seeding ratio absorbs.
+  - Whether the TCGI coefficients were fit with the 273.3 offset. The tutorial's TCGI uses it. Fosu et
+    al. (2024) cite Dirkes et al. (2023) for the ERA5 index, but Dirkes et al. fit on 1980–2016 and
+    the coefficients are for 1981–2010, and neither paper says how the saturated water vapour path
+    was computed. And whether keeping the coefficients after the March 2026 change of the offset to
+    273.15 in Yi Xia's code was intended. The offset moves the global TCGI by about 5%, which the
+    seeding ratio absorbs.
   - Whether the 0.78 survival rate is meant to go with counting every storm in the track file, when
     the coefficients were fit to storms reaching tropical-storm strength.
 
@@ -491,8 +559,9 @@ Applications of CHAZ, read for how its output is corrected and evaluated:
 | RAFT synthetic tracks | reproducing John et al.'s scores in north-atlantic.ipynb | [Zenodo 18879988](https://doi.org/10.5281/zenodo.18879988) |
 | CHAZ wind hazard maps | comparison target | [Dryad](https://doi.org/10.5061/dryad.qfttdz0vz); code: [Zenodo 16058513](https://doi.org/10.5281/zenodo.16058513) |
 
-Our inputs and outputs are in `s3://carbonplan-ocr/input/hurricane/chaz/`, which needs AWS
-credentials for the bucket. `manifest.json` there lists each file's source and checksum.
+Our inputs and outputs are in `s3://carbonplan-ocr/input/hurricane/chaz/`, which can be
+read without AWS credentials (set `FSSPEC_S3_ANON=true`). `manifest.json` there lists each file's
+source and checksum.
 
 ## Code and checks
 
@@ -503,6 +572,7 @@ credentials for the bucket. `manifest.json` there lists each file's source and c
 | `calibrate` | optional regional genesis calibration |
 | `chaz` | the CHAZ port and its options, run on Coiled |
 | `refit` | intensity regressions refit on the environment of a forcing data set (ERA5 so far) |
+| `fit_checks` | what the shipped intensity coefficients were fit on (fit-match.ipynb) |
 | `cmip`, `meanstd` | CMIP6 forcing, bias correction, intensity normalization |
 | `landfall`, `intensity`, `tracks` | checks against IBTrACS in tracks.ipynb and landfall.ipynb: landfall, intensity changes over water, steering noise |
 | `validate` | each run against IBTrACS around the globe, by year and realization (intensity.ipynb) |
@@ -519,6 +589,7 @@ credentials for the bucket. `manifest.json` there lists each file's source and c
 | [tracks.ipynb](tracks.ipynb) | our ERA5 CHAZ run against IBTrACS and the CHAZ team's tracks |
 | [landfall.ipynb](landfall.ipynb) | five ways of counting US landfalls, against HURDAT's landfall records |
 | [intensity.ipynb](intensity.ipynb) | the land and intensity options against IBTrACS around the globe, with the measures of Lee et al. (2018) |
+| [fit-match.ipynb](fit-match.ipynb) | what the shipped intensity coefficients were fit on, and runs with inputs closer to it |
 | [north-atlantic.ipynb](north-atlantic.ipynb) | Emanuel's tests on John et al.'s North Atlantic metrics, and a reproduction of their RAFT scores |
 | [landfall-weights.ipynb](landfall-weights.ipynb) | weighting intensity members by first landfall, tested on held-out years |
 | [cmip.ipynb](cmip.ipynb) | CHAZ on one CMIP6 model, UKESM1-0-LL |

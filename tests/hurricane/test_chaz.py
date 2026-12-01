@@ -139,7 +139,9 @@ def test_diagonal_steering_zeroes_only_the_off_diagonal_entries(monkeypatch):
         chaz.run_name('TCGI_CRH_PI', land='radius')
 
 
-@pytest.mark.parametrize(('land', 'shared'), [('shared', True), ('separate', False)])
+@pytest.mark.parametrize(
+    ('land', 'shared'), [('shared', True), ('separate', False), ('half', False)]
+)
 def test_land_mean_shares_the_centre_cell_array_only_by_default(monkeypatch, land, shared):
     from datetime import datetime
 
@@ -154,6 +156,107 @@ def test_land_mean_shares_the_centre_cell_array_only_by_default(monkeypatch, lan
         }
     )
     assert (bt.landmask is bt.landmaskMean) is shared
+
+
+def test_half_degree_cells_are_land_from_three_of_their_36_mask_cells():
+    mask = np.zeros((2160, 4320))
+    mask[-1, :3] = mask[-7, 6:8] = 3  # the mask's last row is its southernmost
+    half = chaz.half_degree_land(mask)
+    assert half.shape == (360, 720)
+    assert half[0, 0] == 0
+    assert half[1, 1] == -1
+    assert (half == 0).sum() == 1
+
+
+def test_half_degree_land_mean_covers_300_km_across_the_meridian(monkeypatch):
+    half = np.full((360, 720), -1.0)
+    half[:, :360] = 0.0  # land from 0E to 180E
+    monkeypatch.setattr(chaz.gv, 'halfmask', half)
+    assert chaz.half_degree_land_mean(20.0, 90.0) == 0
+    assert chaz.half_degree_land_mean(20.0, 270.0) == -1
+    assert chaz.half_degree_land_mean(20.0, 0.0) == pytest.approx(-0.5, abs=0.06)
+    assert chaz.half_degree_land_mean(20.0, 360.0) == chaz.half_degree_land_mean(20.0, 0.0)
+    assert chaz.half_degree_land_mean(20.0, 4.0) == 0  # about 418 km from the edge
+    assert -1 < chaz.half_degree_land_mean(60.0, 355.0) < 0  # about 278 km from the edge
+
+
+def test_half_degree_land_matches_the_observed_tracks_stored_mean(tutorial_landmask):
+    from ocr.risks.hurricane import meanstd
+
+    bt = meanstd.observed()
+    lat, lon, stored = (bt[k].values for k in ('StormLat', 'StormLon', 'landmaskMean'))
+    later = ((bt['StormYear'] >= 1999) & (bt['StormYear'] <= 2012)).values
+    near = np.argwhere(np.isfinite(lat) & (stored > -1) & (stored < 0) & later)[::20]
+    ours = [chaz.half_degree_land_mean(lat[i, j], lon[i, j]) for i, j in near]
+    assert np.abs(ours - stored[tuple(near.T)]).mean() < 0.02
+
+
+def test_the_land_change_option_ends_at_the_step(monkeypatch):
+    monkeypatch.setattr(chaz.gv, 'intensity', 'tutorial')
+    bt = SimpleNamespace(
+        Time=np.array([[datetime(2017, 9, 1)]] * 4),
+        landmaskMean=np.array([[-1.0], [-1.0], [0.0], [-1.0]]),
+    )
+    z, one = np.zeros(2), np.array([0.0, 1.0])
+
+    def change():
+        _, winds = chaz.getPrediction_v0input_result(
+            bt, z, 0.0, one, 1.0, 0, 0, [12], one, ['landmaskMean'], [], 50.0, 0.0
+        )
+        return winds[1] - 50.0
+
+    monkeypatch.setattr(chaz.gv, 'landchange', 'next')
+    assert change() == 0.0
+    monkeypatch.setattr(chaz.gv, 'landchange', 'step')
+    assert change() == 1.0
+
+
+@pytest.mark.parametrize('option', [{'landchange': 'step'}, {'pi': 'nonzero'}])
+def test_the_fit_options_are_not_for_a_refit(option):
+    with pytest.raises(ValueError):
+        chaz.apply_options({'intensity': 'refit', 'land': 'fine', **option})
+    chaz.apply_options({})
+
+
+def test_pi_nonzero_leaves_out_zero_cells_unless_all_are_zero(monkeypatch):
+    cells = np.array([0.0, 100.0, 140.0, 0.0])
+    assert chaz.pi_mean(cells) == 60
+    monkeypatch.setattr(chaz.gv, 'pi', 'nonzero')
+    assert chaz.pi_mean(cells) == 120
+    assert chaz.pi_mean(np.zeros(3)) == 0
+    assert chaz.run_name('TCGI_CRH_PI', pi='nonzero') == 'TCGI_CRH_PI-pi-nonzero'
+
+
+@pytest.mark.parametrize(
+    ('options', 'recorded'),
+    [
+        ({'pi': 'nonzero'}, {'pi_mean': 'nonzero'}),
+        (
+            {'land': 'half', 'landchange': 'step'},
+            {'land_mean': 'half', 'land_change_end': 'step'},
+        ),
+    ],
+)
+def test_the_fit_options_change_winds_and_not_tracks(monkeypatch, tmp_path, options, recorded):
+    import xarray as xr
+
+    monkeypatch.setattr(store, 'OFFLINE', True)
+    if not (store.CACHE / store.FORCING / '2017' / 'A_201712.nc').exists():
+        pytest.skip('needs the 2017 forcing in the local cache')
+    runs = []
+    for chosen in ({}, options):
+        out = tmp_path / chaz.run_name('T', **chosen)
+        out.mkdir()
+        monkeypatch.setattr(chaz, 'run_dir', lambda name, out=out: out)
+        chaz.run_one((2017, 0, 0.15, 2, 'TCGI_CRH_PI', chosen, chaz.ERA5))
+        runs.append(xr.open_dataset(out / '2017_r000.nc').load())
+    chaz.apply_options({})
+    default, changed = runs
+    for name, value in recorded.items():
+        assert changed.attrs[name] == value != default.attrs[name]
+    for name in ('longitude', 'latitude', 'time', 'year'):
+        np.testing.assert_array_equal(default[name].values, changed[name].values)
+    assert not np.array_equal(default['Mwspd'].values, changed['Mwspd'].values, equal_nan=True)
 
 
 def test_training_normalization_is_the_tutorial_observed_data():
