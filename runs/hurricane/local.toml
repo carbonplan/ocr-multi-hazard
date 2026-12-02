@@ -1,0 +1,13 @@
+# Laptop smoke run: `OCR_STORAGE_LOCAL_ROOT=~/ocr-data pixi run hurricane-local` (needs `input/hurricane/meiler-et-al-2026/wind-hazard.icechunk` and TIGER under that root).
+risk = "hurricane"
+version = "v2.0.0-dev"
+stages = ["score", "buildings", "regions"]
+
+[kwargs.score]
+scenario = "ssp370"
+variant = "CRH"
+
+[kwargs.buildings]
+memory_limit = "8GB"
+workers = 4
+bbox = [-80.3, 25.7, -80.1, 25.9]  # Miami

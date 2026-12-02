@@ -4,11 +4,13 @@ Each risk runs as an ordered list of stages: `score`, `pyramid`, `buildings`, `r
 
 Fire runs `score`, `pyramid`, `buildings` and `regions` (`pixi run fire-all`).
 
-Hurricane has an input ETL only (no stages yet). It reads the raw CHAZ netCDFs and writes `input/hurricane/meiler-et-al-2026/wind-hazard.icechunk`, one group per metric and representation. The groups all commit to one repo, so they run one after another:
+Hurricane runs `score`, `pyramid`, `buildings` and `regions` (`pixi run hurricane-all`). Its `score` turns the CHAZ wind hazard maps of Meiler et al. (2026) into expected annual damage through the NA2 impact function of Eberenz et al. (2021), for ERA5 (1981-2019) and the six-GCM median of one scenario and variant (`[kwargs.score]`) in 2041-2060 and 2081-2100, on CONUS at 1/24 degree.
+
+It reads `input/hurricane/meiler-et-al-2026/wind-hazard.icechunk`, which the hurricane input ETL builds from the raw CHAZ netCDFs, one group per metric and representation. The groups all commit to one repo, so they run one after another:
 
 ```bash
-pixi run hurricane-all                                  # copy raw netCDFs, then build all 7 groups into input/
-pixi run hurricane-all scratch/<you>                    # same, into a scratch store
+pixi run hurricane-inputs                                  # copy raw netCDFs, then build all 7 groups into input/
+pixi run hurricane-inputs scratch/<you>                    # same, into a scratch store
 pixi run hurricane-etl --metric return_periods --overwrite  # rebuild one group (an existing group raises without --overwrite)
 ```
 
@@ -47,6 +49,8 @@ vm_type = ["r7g.8xlarge"]
 | --- | --- | --- |
 | `score.run` (flood) | `noaa-200612-202512` | FDP refit model run to mosaic |
 | `score.hucs` (flood) | all 18 | HUC-2 watersheds, e.g. `["03"]` (a subset, see below) |
+| `score.scenario` (hurricane) | `"ssp370"` | CMIP6 scenario (`ssp245`, `ssp370`, `ssp585`) for future periods |
+| `score.variant` (hurricane) | `"CRH"` | CHAZ humidity variant (`CRH` or `SD`) |
 | `pyramid.levels` | `"auto"` | number of levels, or `"auto"` |
 | `pyramid.branch` | `"main"` | icechunk branch to write |
 | `buildings.bbox` | CONUS | lon/lat subset (see below) |
@@ -74,7 +78,7 @@ ocr stage --version v2.0.0 --coiled flood pyramid
 
 - Stages always run in pipeline order, whatever order you give them.
 - A failed stage stops the run; later stages don't start. Rerun from it with `--stages`.
-- A stage you skip must already have its input in storage, or the run fails before it starts. So must TIGER (`pixi run regions-etl`) for `buildings` and `regions`.
+- A stage you skip must already have its input in storage, or the run fails before it starts. So must TIGER (`pixi run regions-etl`) for `buildings`, `regions`, and hurricane `score`.
 - A stage the risk has no code for also fails before any job starts.
 - `--overwrite` deletes a stage's old output first, where that applies (`score`, `pyramid`, `regions`). `buildings` and `regions` replace their files on every run; pass `--overwrite` to `regions` after a smaller run (`bbox`, fewer `levels`) so no old files stay.
 - Coiled jobs print their job and cluster id and a `coiled batch logs <cluster id>` command when submitted.
@@ -138,5 +142,5 @@ New stage: a function `(spec, out, overwrite, **kw)` in `STAGES` at its place in
 `test_run_files_dry_run` dry-runs every `runs/**/*.toml`. After a change, run:
 
 ```bash
-pixi run -e dev pytest tests/test_cli.py tests/test_stages.py tests/flood/test_refit.py tests/hurricane/test_chaz_etl.py
+pixi run -e dev pytest tests/test_cli.py tests/test_stages.py tests/flood/test_refit.py tests/hurricane/
 ```

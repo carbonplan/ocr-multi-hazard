@@ -52,7 +52,9 @@
         "h5netcdf>=1.8.3,<2",
         "h5py>=3.16.0,<4",
         "obspec-utils>=0.9.0,<0.10",
+        "rasterio>=1.5.2,<2",
         "requests>=2.34.2,<3",
+        "shapely>=2.1,<3",
         "typer>=0.27.3,<0.28",
     ]
     coiled-deploy = ["coiled>=1.135.6,<2", "jupyter-server-proxy>=4.6.0,<5", "jupyterlab>=4.6.4,<5"]
@@ -174,10 +176,12 @@
     flood-local = { cmd = "ocr run runs/flood/local.toml" }
 
 [tool.pixi.feature.hurricane.tasks]
+    hurricane-all   = { cmd = "ocr run runs/hurricane/v2.0.0.toml" }
+    hurricane-local = { cmd = "ocr run runs/hurricane/local.toml" }
     hurricane-fetch = { cmd = "python -m ocr.risks.hurricane.etl.fetch" }  # pixi run hurricane-fetch copy-raw [--dry-run]
     hurricane-etl   = { cmd = "python -m ocr.risks.hurricane.etl.chaz" }   # pixi run hurricane-etl --metric return_periods
-    # All 7 groups in sequence (one repo); exceedance raster GCM cube skipped (3/108 raw files). pixi run hurricane-all [prefix]
-    hurricane-all = { cmd = "python -m ocr.risks.hurricane.etl.fetch copy-raw && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric exceedance_intensity && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods --representation raster && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods --source era5 && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric exceedance_intensity --source era5 && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods --representation raster --source era5 && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric exceedance_intensity --representation raster --source era5", args = [{ arg = "prefix", default = "input" }] }
+    # All 7 groups in sequence (one repo); exceedance raster GCM cube skipped (3/108 raw files). pixi run hurricane-inputs [prefix]
+    hurricane-inputs = { cmd = "python -m ocr.risks.hurricane.etl.fetch copy-raw && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric exceedance_intensity && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods --representation raster && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods --source era5 && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric exceedance_intensity --source era5 && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric return_periods --representation raster --source era5 && python -m ocr.risks.hurricane.etl.chaz --prefix {{ prefix }} --metric exceedance_intensity --representation raster --source era5", args = [{ arg = "prefix", default = "input" }] }
 
 [tool.pixi.feature.fire.tasks]
     fire-all   = { cmd = "ocr run runs/fire/v2.0.0.toml" }

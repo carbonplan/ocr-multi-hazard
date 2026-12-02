@@ -60,3 +60,10 @@ _Shapefiles and identifiers for US census blocks, census tracts, counties, state
 _Global coastal tropical-cyclone wind hazard maps from the CHAZ model: return periods (33 and 50 m/s) and exceedance intensities (10 to 1000-year return periods), downscaled from ERA5 reanalysis (1981-2019) and six CMIP6 GCMs (1995-2014, 2041-2060, 2081-2100; SSP2-4.5, SSP3-7.0, SSP5-8.5)._
 
 - Meiler, S., Lee, C.-Y., Camargo, S. J., & Sobel, A. H. Global coastal wind hazard maps from the CHAZ tropical cyclone model. _Scientific Data_ 13, 136 (2026). Data: [doi:10.5061/dryad.qfttdz0vz](https://doi.org/10.5061/dryad.qfttdz0vz). Available under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+
+## [Eberenz et al. 2021](https://doi.org/10.5194/nhess-21-393-2021)
+
+_Tropical-cyclone impact functions calibrated per world region. Hurricane damage uses region NA2 (USA and Canada) as CLIMADA ships it, with the per-event spread of Meiler et al. (2025) for its range._
+
+- Eberenz, S., Lüthi, S., & Bresch, D. N. Regional tropical cyclone impact functions for globally consistent risk assessments. _Natural Hazards and Earth System Sciences_ 21, 393-415 (2021). Calibration files: `tc_impf_cal_v01_TDR1.0.csv` and `tc_impf_cal_v01_EDR.csv` in [CLIMADA](https://github.com/CLIMADA-project/climada_python).
+- Meiler, S., Kropf, C. M., McCaughey, J. W., Lee, C.-Y., Camargo, S. J., Sobel, A. H., Bloemendaal, N., Emanuel, K., & Bresch, D. N. Navigating and attributing uncertainty in future tropical cyclone risk estimates. _Science Advances_ 11, eadn4607 (2025). [doi:10.1126/sciadv.adn4607](https://doi.org/10.1126/sciadv.adn4607).

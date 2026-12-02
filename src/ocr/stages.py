@@ -33,6 +33,9 @@ FIRE_RPS_BINS = (0.01, 0.02, 0.035, 0.06, 0.1, 0.2, 0.5, 1, 3, 100)
 FIRE_BP_BINS = tuple(b / 100 for b in FIRE_RPS_BINS)
 # fdp is a 0-1 probability (sampled 2026-10-30: continuous, no zeros, ~1/3 of cells at 1).
 FLOOD_FDP_BINS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+# ead is a fraction per year; the web shows it in percent on fire's rps bins.
+HURRICANE_EAD_BINS = tuple(b / 100 for b in FIRE_RPS_BINS)
+HURRICANE_EAD = ('ead_2000', 'ead_2050', 'ead_2090')
 
 
 def positive(*cols: str) -> str:
@@ -100,8 +103,14 @@ RISKS = {
         score='ocr.risks.flood.refit:score',
         derived={'dominant_driver': 'ocr.risks.flood.refit:write_dominant'},
     ),
-    # TODO: hurricane bins, shown predicate and carried columns; empty hists write building_count only.
-    Risk.HURRICANE: RiskSpec(hists=[], lod_shown='true', lod_carry=[]),
+    Risk.HURRICANE: RiskSpec(
+        hists=[Hist(HURRICANE_EAD, HURRICANE_EAD_BINS)],
+        # ERA5 covers fewer cells than the GCMs: show a building with loss in any period.
+        lod_shown=' OR '.join(f'({positive(c)})' for c in HURRICANE_EAD),
+        lod_carry=[(v, 'halffloat') for v in HURRICANE_EAD],
+        crs='EPSG:4326',
+        score='ocr.risks.hurricane.score:score',
+    ),
 }
 
 
@@ -295,6 +304,7 @@ def preflight(
         'regions': (out.buildings, 'buildings'),
     }
     tiger = {
+        'score': [RegionLevel.NATION] if out.risk is Risk.HURRICANE else [],
         'buildings': [] if kwargs.get('buildings', {}).get('blocks') else [RegionLevel.BLOCK],
         'regions': kwargs.get('regions', {}).get('levels', tuple(RegionLevel)),
     }

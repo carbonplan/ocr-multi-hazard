@@ -180,7 +180,8 @@ def test_preflight_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 def test_preflight_unimplemented(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
     out = OutputPaths(Risk.HURRICANE, 'v2.0.0')
-    problems = stages.preflight(['score', 'pyramid'], RISKS[Risk.HURRICANE], out)
+    bare = stages.RiskSpec(hists=[], lod_shown='true', lod_carry=[])
+    problems = stages.preflight(['score', 'pyramid'], bare, out)
     assert problems == [
         'score: not implemented for hurricane',
         'pyramid: not implemented for hurricane',
@@ -199,6 +200,11 @@ def test_preflight_tiger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     kw = {'buildings': {'blocks': 'x.parquet'}, 'regions': {'levels': ['states']}}
     assert stages.preflight(['buildings', 'regions'], flood, out, kw) == [
         f'regions needs TIGER states at {RegionLevel.STATE.uri}: run pixi run regions-etl'
+    ]
+    # Hurricane score masks to the TIGER nation outline.
+    h_out = OutputPaths(Risk.HURRICANE, 'v2.0.0')
+    assert stages.preflight(['score'], RISKS[Risk.HURRICANE], h_out) == [
+        f'score needs TIGER nation at {RegionLevel.NATION.uri}: run pixi run regions-etl'
     ]
 
 
@@ -293,9 +299,16 @@ def test_score_kwargs_come_from_the_risk() -> None:
     for bad in ({'hucs': ['3']}, {'hucs': []}, {'distance': 'metres'}, {'bogus': 1}):
         with pytest.raises(ValidationError):
             stages.stage_kwargs('score', bad, flood)
+    hurricane = RISKS[Risk.HURRICANE]
+    kw = stages.stage_kwargs('score', {'scenario': 'ssp585', 'variant': 'SD'}, hurricane)
+    assert kw.model_dump(exclude_unset=True) == {'scenario': 'ssp585', 'variant': 'SD'}
+    for bad in ({'scenario': 'ssp126'}, {'hucs': ['03']}):
+        with pytest.raises(ValidationError):
+            stages.stage_kwargs('score', bad, hurricane)
     # A risk without score takes no score kwargs.
+    bare = stages.RiskSpec(hists=[], lod_shown='true', lod_carry=[])
     with pytest.raises(ValidationError):
-        stages.stage_kwargs('score', {'hucs': ['03']}, RISKS[Risk.HURRICANE])
+        stages.stage_kwargs('score', {'hucs': ['03']}, bare)
 
 
 def test_regions_kwargs() -> None:
