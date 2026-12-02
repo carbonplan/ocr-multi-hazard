@@ -69,7 +69,7 @@ graph TB
 
 ## Raster (tensor) datasets
 
-Raster datasets are gridded geospatial layers stored in the Icechunk format. Fire's are at 30m resolution in EPSG:4326 (WGS84), organized by region; flood's are [below](#flood-risk-variables).
+Raster datasets are gridded geospatial layers stored in the Icechunk format. Fire's are at 30m resolution in EPSG:4326 (WGS84), organized by region; [flood](#flood-risk-variables) and [hurricane](#hurricane-risk-variables) are below.
 
 ### Fire spatial characteristics
 
@@ -198,6 +198,59 @@ Chunks are 13 × 32 × 32, so reading every value at one location fetches a sing
 | `software`    | Each watershed's R and R package versions, keyed by HUC-2 code   |
 | `models`      | Each watershed's forest, as the S3 ETag of its `rf.rds`, keyed by HUC-2 code |
 
+(hurricane-risk-variables)=
+
+### Hurricane risk variables
+
+Hurricane risk applies the Eberenz et al. (2021) NA2 impact function to the CHAZ tropical-cyclone wind hazard maps of Meiler et al. (2026) (`input/hurricane/meiler-et-al-2026/wind-hazard.icechunk`), for ERA5 (`2000`: 1981–2019) and the six-GCM median of one scenario and humidity variant (`2050`: 2041–2060, `2090`: 2081–2100; default `ssp370`, `CRH`).
+
+| Property           | Value                                                               |
+| ------------------ | ------------------------------------------------------------------- |
+| **Resolution**     | 1/24° (~4.5 km; aligns to both ERA5 and GCM 1/12° cells)            |
+| **Projection**     | EPSG:4326 (WGS84)                                                   |
+| **Extent**         | CONUS (cells touching the TIGER nation outline)                     |
+| **Storage Format** | Icechunk (Zarr-based), `output/hurricane/v{version}/store.icechunk` |
+
+#### Groups
+
+| Group       | Contents                                                                              |
+| ----------- | ------------------------------------------------------------------------------------- |
+| `0`         | Full-resolution variables, chunked for map tiles (one return period per chunk)        |
+| `1` ... `N` | The same variables averaged 2× per level for the map                                  |
+| `point`     | All 75 layers at full resolution in one array, chunked for reading one click location |
+
+#### Core risk variables
+
+One set per period `P` in `2000` (ERA5 1981–2019), `2050` (2041–2060), and `2090` (2081–2100). The `return_period` coordinate is `[10, 25, 50, 100, 250, 1000]` years.
+
+| Variable         | Type    | Dimensions                  | Units  | Description                                                                   |
+| ---------------- | ------- | --------------------------- | ------ | ----------------------------------------------------------------------------- |
+| `ead_{P}`        | float32 | (lat, lon)                  | yr⁻¹   | Expected annual damage at unit exposure (fraction of asset value per year)    |
+| `ead_lower_{P}`  | float32 | (lat, lon)                  | yr⁻¹   | Expected annual damage with `v_half` at its 75th percentile (lower damage)    |
+| `ead_upper_{P}`  | float32 | (lat, lon)                  | yr⁻¹   | Expected annual damage with `v_half` at its 25th percentile (higher damage)   |
+| `wind_speed_{P}` | float32 | (return_period, lat, lon)   | m s⁻¹  | 1-min sustained 10-m wind speed at each return period                         |
+
+#### Point group
+
+| Variable | Type    | Dimensions        | Description                                                                                                                                                                     |
+| -------- | ------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `values` | float32 | (layer, lat, lon) | All 75 layers across the three periods: `ead*`, `rp_exceed_{33,50}_{P}`, `wind_speed_{P}_{T}`, `damage_fraction_{P}_{T}`, and (for `2050`/`2090`) GCM `wind_speed_{lower,upper}_{P}_{T}`; named by `layer`'s `flag_meanings` |
+
+Chunks are 75 × 16 × 16, so reading every layer at one location fetches a single ~77 KB chunk.
+
+#### Group attributes
+
+| Attribute                     | Description                                                          |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `scenario`, `variant`         | CMIP6 scenario and CHAZ humidity variant for `2050` and `2090`       |
+| `periods`                     | Source description per period (`2000`, `2050`, `2090`)               |
+| `impact_function`             | Impact function reference and evaluation convention                  |
+| `v_thresh`, `v_half*`         | NA2 sigmoid parameters (`v_half`, `v_half_lower`, `v_half_upper`)    |
+| `ead_convention`, `wind_cap`  | Return-period integration grid and upper wind cap (90 m/s)           |
+| `source`, `source_version`    | Dryad DOI and dataset version of the raw CHAZ maps                   |
+| `input_store`, `input_snapshot` | Input icechunk URI and snapshot id read by `score`                 |
+| `mask`                        | CONUS TIGER nation outline mask description                          |
+
 ### Fire data processing flow
 
 ```mermaid
@@ -278,6 +331,15 @@ Flood:
 | `contribution_{driver}` | float32 | One column per [driver](#drivers): change in `fdp` credited to it at building location |
 | `dominant_driver`       | uint8   | Index of the driver with the largest contribution at building location               |
 
+Hurricane (`P` in `2000`, `2050`, `2090`; `T` in `10`, `25`, `50`, `100`, `250`, `1000`):
+
+| Column               | Type    | Description                                                                        |
+| -------------------- | ------- | ---------------------------------------------------------------------------------- |
+| `ead_{P}`            | float32 | Expected annual damage (yr⁻¹) for period `P` at building location                  |
+| `ead_lower_{P}`      | float32 | Expected annual damage lower bound (`v_half` 75th percentile) at building location |
+| `ead_upper_{P}`      | float32 | Expected annual damage upper bound (`v_half` 25th percentile) at building location |
+| `wind_speed_{P}_{T}` | float32 | 1-min sustained 10-m wind speed (m/s) for period `P` and return period `T` years   |
+
 #### Region column
 
 | Column  | Type   | Description                                                                                  |
@@ -295,7 +357,7 @@ still filter on `bbox` without selecting it.
 | --------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `bbox`    | struct | Bounding box covering (float32, rounded outward), with page statistics                                                                 |
 | `hilbert` | int64  | Hilbert index of each building's tile, the file's sort order                                                                           |
-| `lod`     | struct | Simplified geometry for each overview zoom, with `rps_2011` and `rps_2047` (flood: `fdp`) at half precision, in the [geoparquet-lod][lod] packed form |
+| `lod`     | struct | Simplified geometry for each overview zoom, with `rps_2011` and `rps_2047` (flood: `fdp`; hurricane: `ead_2000`, `ead_2050`, `ead_2090`) at half precision, in the [geoparquet-lod][lod] packed form |
 
 [lod]: https://github.com/Shane98c/geoparquet-lod
 
@@ -398,6 +460,9 @@ Overture release.
 | Flood damage probability (FDP)                  | [0, 1]         | Likelihood [-] that a location has had flood damage                                              |
 | FDP standard error                              | >= 0           | No upper bound from the model; the store holds up to 3.2767 and score fails above it             |
 | Driver contribution                             | [-1, 1]        | Baseline + contributions = FDP within 1.15e-3 (11 drivers + FDP, each rounded to 1e-4)           |
+| Hurricane expected annual damage (EAD)          | [0, 1]         | Annual damage fraction [yr⁻¹]; `ead_lower <= ead <= ead_upper`                                   |
+| Hurricane damage fraction                       | [0, 1]         | Event mean damage ratio from the NA2 impact function; non-decreasing with return period          |
+| Hurricane wind speed                            | [0, 90)        | 1-min sustained 10-m wind [m/s]; non-decreasing with return period and below `WIND_CAP` (90 m/s) |
 
 ### Quality checks
 
