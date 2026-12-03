@@ -18,9 +18,10 @@ from ocr.risks.hurricane.config import BANDS, COORDS, DIMS, GCMS, STORE, group_n
 
 OUT = OutputPaths(Risk.HURRICANE, 'v0.0.1')
 STEP = 1 / 12
-# GCM points sit on -59 + k/12, ERA5 points half a cell off; both cover BBOX.
+ERA5_STEP = 1 / 20
+# GCM points sit on -59 + k/12, ERA5 raster on -60 + k/20; both cover BBOX.
 GCM_LAT, GCM_LON = 25 + np.arange(12) * STEP, -80 + np.arange(12) * STEP
-ERA5_LAT, ERA5_LON = 25 - STEP / 2 + np.arange(13) * STEP, -80 - STEP / 2 + np.arange(13) * STEP
+ERA5_LAT, ERA5_LON = 25 + np.arange(11) * ERA5_STEP, -80 + np.arange(11) * ERA5_STEP
 BBOX = (-80.0, 25.0, -79.5, 25.5)
 US = shapely.box(-80.0, 25.0, -79.76, 25.5)  # touches the grid's six western columns
 MISSING_GCM = 'CNRM-CM6-1'
@@ -45,21 +46,19 @@ def _write_inputs(cfg: StorageConfig) -> None:
     gcm_coords = COORDS | {'lat': GCM_LAT, 'lon': GCM_LON}
     era5 = _wind(rng, (ERA5_LAT.size, ERA5_LON.size))
     era5_coords = {'lat': ERA5_LAT, 'lon': ERA5_LON}
-    for metric, data, dims, coords, era in (
-        ('exceedance_intensity', wind, DIMS, gcm_coords, False),
-        ('exceedance_intensity', era5, ('lat', 'lon'), era5_coords, True),
+    for metric, rep, data, dims, coords, era in (
+        ('exceedance_intensity', 'points', wind, DIMS, gcm_coords, False),
+        ('exceedance_intensity', 'raster', era5, ('lat', 'lon'), era5_coords, True),
     ):
         ds = xr.Dataset({b: (dims, a) for b, a in zip(BANDS[metric], data)}, coords=coords)
-        ds.to_zarr(session.store, group=group_name(metric, 'points', era), consolidated=False)
+        ds.to_zarr(session.store, group=group_name(metric, rep, era), consolidated=False)
         # recurrence: NaN where the wind never reaches the threshold
         thr = {
             f'thr_{t}': np.where(data[-1] >= t, rng.uniform(5, 500, data[0].shape), np.nan)
             for t in (33, 50)
         }
         rp = xr.Dataset({b: (dims, a.astype('float32')) for b, a in thr.items()}, coords=coords)
-        rp.to_zarr(
-            session.store, group=group_name('return_periods', 'points', era), consolidated=False
-        )
+        rp.to_zarr(session.store, group=group_name('return_periods', rep, era), consolidated=False)
     session.commit('inputs')
     table = pa.table({'GEOID': ['US'], 'geometry': [shapely.to_wkb(US)]})
     path = cfg.local_root / RegionLevel.NATION.key
@@ -80,7 +79,9 @@ def _inputs(cfg: StorageConfig) -> tuple[xr.Dataset, ...]:
     repo = icechunk.Repository.open(cfg.icechunk_storage(f'{INPUT_PREFIX}/{STORE}'))
     store = repo.readonly_session('main').store
     return tuple(
-        xr.open_zarr(store, group=group_name(m, 'points', era), consolidated=False).load()
+        xr.open_zarr(
+            store, group=group_name(m, 'raster' if era else 'points', era), consolidated=False
+        ).load()
         for m in ('exceedance_intensity', 'return_periods')
         for era in (True, False)
     )
@@ -109,9 +110,10 @@ def test_score(cfg: StorageConfig) -> None:
     wind_bands = BANDS['exceedance_intensity']
     for i, lat in enumerate(base.lat.values):
         for j, lon in enumerate(base.lon.values[keep]):
-            # ERA5: the input cell holding this one, unchanged, and its ead
+            # ERA5: the nearest 1/20 deg raster cell, unchanged, and its ead
             src = era5.sel(lat=lat, lon=lon, method='nearest')
-            assert abs(src.lat - lat) < STEP / 2 and abs(src.lon - lon) < STEP / 2
+            assert abs(src.lat - lat) <= ERA5_STEP / 2 + 1e-6
+            assert abs(src.lon - lon) <= ERA5_STEP / 2 + 1e-6
             w = np.array([src[b].values for b in wind_bands], 'float32')
             got = base['wind_speed_2000'].values[:, i, j]
             np.testing.assert_array_equal(got, w)
@@ -213,6 +215,51 @@ def test_nest() -> None:
         score._nest(coarse + STEP / 4, fine)
     with pytest.raises(ValueError, match='does not cover'):
         score._nest(coarse[2:], fine)
+
+
+def test_nearest() -> None:
+    raster = 25 + np.arange(11) * ERA5_STEP
+    fine = 25 + (np.arange(4) + 0.5) / 24
+    np.testing.assert_array_equal(score._nearest(raster, fine), [0, 1, 2, 3])
+    with pytest.raises(ValueError, match='not evenly spaced'):
+        score._nearest(np.array([25.0, 25.05, 25.12]), fine)
+    with pytest.raises(ValueError, match='does not cover'):
+        score._nearest(raster[2:], fine)
+
+
+def test_gcm_exceedance_median_counts_zero_exceedance_models() -> None:
+    # 6 covering GCMs: cell (0, 0) only 1 reaches 50 m/s -> median rate is 0 -> NaN RP;
+    # cell (0, 1) 4 reach 50 m/s -> median rate is avg of 3rd & 4th sorted rates.
+    rp = len(impact.RETURN_PERIODS)
+    wind = np.broadcast_to(
+        np.linspace(20.0, 60.0, rp, dtype='float32')[:, None, None, None], (rp, 6, 1, 2)
+    ).copy()
+    thr_33 = np.full((6, 1, 2), 10.0, dtype='float32')
+    thr_50 = np.full((6, 1, 2), np.nan, dtype='float32')
+    thr_50[0, 0, 0] = 50.0  # 1 of 6 -> rates [0, 0, 0, 0, 0, 1/50] -> median 0 -> NaN
+    thr_50[:4, 0, 1] = [10.0, 20.0, 50.0, 100.0]  # rates [0, 0, 0.01, 0.02, 0.05, 0.1] -> med 0.015
+    out = score._period(wind, {'thr_33': thr_33, 'thr_50': thr_50})
+    assert np.isnan(out['rp_exceed_50'][0, 0])
+    np.testing.assert_allclose(out['rp_exceed_50'][0, 1], 1.0 / 0.015, rtol=1e-5)
+
+
+def test_check_rejects_out_of_range_ead_and_infinities() -> None:
+    rp = len(impact.RETURN_PERIODS)
+    wind = np.broadcast_to(
+        np.linspace(20.0, 40.0, rp, dtype='float32')[:, None, None], (rp, 2, 2)
+    ).copy()
+    thr = {
+        'thr_33': np.full((2, 2), 100.0, dtype='float32'),
+        'thr_50': np.full((2, 2), np.nan, dtype='float32'),
+    }
+    p = score._period(wind, thr)
+    assert score.check({'2000': p}) == []
+
+    bad_ead = {**p, 'ead': np.full((2, 2), 1.5, dtype='float32')}
+    assert any('ead outside [0, 1]' in f for f in score.check({'2000': bad_ead}))
+
+    bad_inf = {**p, 'rp_exceed_50': np.full((2, 2), np.inf, dtype='float32')}
+    assert any('rp_exceed_50 has infinite values' in f for f in score.check({'2000': bad_inf}))
 
 
 def test_us_mask_keeps_every_cell_the_outline_touches(cfg: StorageConfig) -> None:

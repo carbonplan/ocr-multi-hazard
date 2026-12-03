@@ -206,7 +206,7 @@ Hurricane risk applies the Eberenz et al. (2021) NA2 impact function to the CHAZ
 
 | Property           | Value                                                               |
 | ------------------ | ------------------------------------------------------------------- |
-| **Resolution**     | 1/24° (~4.5 km; aligns to both ERA5 and GCM 1/12° cells)            |
+| **Resolution**     | 1/24° (~4.5 km; GCM 1/12° cells nested cleanly, ERA5 1/20° raster nearest-sampled) |
 | **Projection**     | EPSG:4326 (WGS84)                                                   |
 | **Extent**         | CONUS (cells touching the TIGER nation outline)                     |
 | **Storage Format** | Icechunk (Zarr-based), `output/hurricane/v{version}/store.icechunk` |

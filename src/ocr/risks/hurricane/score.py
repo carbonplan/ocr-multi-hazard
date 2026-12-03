@@ -2,9 +2,11 @@
 (2026) through the NA2 impact function (`impact`). Ported from carbonplan/ocr branch Shane98c/chaz
 (chaz_damage.py, chaz_v2.py), which built the hurricane layers on the ocr-web staging map.
 
-Reads the points groups of the input store (`etl.chaz`): ERA5 (1981-2019), and one scenario and
-variant's 2041-2060 (fut1) and 2081-2100 (fut2) runs of six GCMs. For each period P, named by its
-middle year as fire's rps_2011 (2000, 2050, 2090), group "0" of the hurricane store holds:
+Reads the input store (`etl.chaz`): ERA5 (1981-2019) from the 1/20 deg raster groups (continuous
+across CONUS with no coastal holes or interior NaN gaps), and one scenario and variant's 2041-2060
+(fut1) and 2081-2100 (fut2) runs of six GCMs from the 1/12 deg points groups. For each period P,
+named by its middle year as fire's rps_2011 (2000, 2050, 2090), group "0" of the hurricane store
+holds:
 
     ead_P         (lat, lon)                 expected annual damage at unit exposure, per year
     ead_lower_P   (lat, lon)                 ead with v_half at its 75th percentile
@@ -19,10 +21,10 @@ periods wind_speed_lower_P_T and wind_speed_upper_P_T, the min and max over the 
 A GCM period is the NaN-aware median over the GCMs of each variable, taken after each GCM goes
 through the impact function, so median damage is not the damage of the median wind.
 
-The grid is 1/24 deg. ERA5 points sit half a 1/12 deg cell off the GCM points in lat and lon, so
-each 1/24 deg cell lies inside exactly one cell of each and takes both values unchanged. Only
-cells touching CONUS (the TIGER nation outline) are kept: NA2's function is fit to the USA and
-Canada, so Mexico and the Bahamas, which have their own, are dropped, with open water and Canada.
+The grid is 1/24 deg. Each 1/24 deg cell lies inside exactly one 1/12 deg GCM cell and takes its
+nearest 1/20 deg ERA5 raster cell unchanged. Only cells touching CONUS (the TIGER nation outline)
+are kept: NA2's function is fit to the USA and Canada, so Mexico and the Bahamas, which have their
+own, are dropped, with open water and Canada.
 """
 
 import io
@@ -100,6 +102,18 @@ def _nest(coarse: np.ndarray, fine: np.ndarray) -> np.ndarray:
     return first.astype(int)
 
 
+def _nearest(axis: np.ndarray, fine: np.ndarray) -> np.ndarray:
+    """Nearest index into evenly spaced `axis` for each `fine` cell centre; raises unless covered."""
+    step = (axis[-1] - axis[0]) / (axis.size - 1)
+    if np.abs(np.diff(axis) - step).max() > 1e-6 * abs(step):
+        raise ValueError('input coordinate is not evenly spaced')
+    idx = np.rint((fine - axis[0]) / step).astype(int)
+    lo, hi = min(axis[0], axis[-1]) - abs(step) / 2, max(axis[0], axis[-1]) + abs(step) / 2
+    if fine.min() < lo - 1e-6 or fine.max() > hi + 1e-6:
+        raise ValueError(f'input axis [{axis[0]}, {axis[-1]}] does not cover the grid')
+    return np.clip(idx, 0, axis.size - 1)
+
+
 def us_mask(cfg: StorageConfig, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     """Cells of the (ascending lat, lon) grid touching the TIGER nation outline (CONUS)."""
     raw = obstore.get(cfg.object_store(), RegionLevel.NATION.key).bytes()
@@ -134,6 +148,22 @@ def _period(wind: np.ndarray, thr: dict[str, np.ndarray]) -> dict[str, np.ndarra
     }
     if wind.ndim == 3:
         return out
+    # Recurrence bands: a model covering the cell (`wind[0]` finite) with NaN recurrence never
+    # reaches the threshold (annual exceedance rate 0, RP = inf). Take the median in rate space so
+    # zero-exceedance models are counted rather than dropped, then invert back to return period.
+    covered = np.isfinite(wind[0])
+    exceed = {}
+    for name in EXCEED:
+        rp = out.pop(name)
+        rate = np.where(covered, np.float32(0.0), np.float32('nan'))
+        np.divide(np.float32(1.0), rp, out=rate, where=np.isfinite(rp) & (rp > 0))
+        med_rate = _median(rate, axis=0)
+        exceed[name] = np.divide(
+            np.float32(1.0),
+            med_rate,
+            out=np.full(med_rate.shape, np.float32('nan'), dtype='float32'),
+            where=med_rate > 0,
+        )
     curves = {n: _median(out.pop(n), axis=1) for n in CURVES}
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', RuntimeWarning)
@@ -141,7 +171,7 @@ def _period(wind: np.ndarray, thr: dict[str, np.ndarray]) -> dict[str, np.ndarra
             'wind_speed_lower': np.nanmin(wind, axis=1),
             'wind_speed_upper': np.nanmax(wind, axis=1),
         }
-    return {**curves, **{n: _median(a, axis=0) for n, a in out.items()}, **bounds}
+    return {**curves, **{n: _median(a, axis=0) for n, a in out.items()}, **exceed, **bounds}
 
 
 def read_inputs(
@@ -154,14 +184,19 @@ def read_inputs(
     keep = us_mask(cfg, lat, lon)
 
     def open_group(metric: str, era5: bool) -> xr.Dataset:
-        name = group_name(metric, 'points', era5=era5)
+        # ERA5 uses the 1/20 deg raster groups (continuous across CONUS, no coastal or interior holes);
+        # GCMs use the 1/12 deg points groups (exceedance_intensity_raster is not yet in the input store).
+        rep = 'raster' if era5 else 'points'
+        name = group_name(metric, rep, era5=era5)
         return xr.open_zarr(store, group=name, consolidated=False, chunks=None)
 
     periods = {}
     for name, period in PERIODS.items():
-        wind_ds = open_group('exceedance_intensity', period is None)
-        thr_ds = open_group('return_periods', period is None)
-        iy, ix = _nest(wind_ds.lat.values, lat), _nest(wind_ds.lon.values, lon)
+        era5 = period is None
+        wind_ds = open_group('exceedance_intensity', era5)
+        thr_ds = open_group('return_periods', era5)
+        index = _nearest if era5 else _nest
+        iy, ix = index(wind_ds.lat.values, lat), index(wind_ds.lon.values, lon)
         if not (
             np.array_equal(thr_ds.lat, wind_ds.lat) and np.array_equal(thr_ds.lon, wind_ds.lon)
         ):
@@ -196,6 +231,9 @@ def check(periods: dict[str, dict[str, np.ndarray]]) -> list[str]:
         if mask.all():
             fails.append(f'{p}: no cells with values')
             continue
+        for name, a in v.items():
+            if np.isinf(a).any():
+                fails.append(f'{p}: {name} has infinite values')
         if (d := dmg[np.isfinite(dmg)]).size and (d.min() < 0 or d.max() > 1):
             fails.append(f'{p}: damage_fraction outside [0, 1]')
         if (w := wind[np.isfinite(wind)]).size and (w.min() < 0 or w.max() >= impact.WIND_CAP):
@@ -209,8 +247,11 @@ def check(periods: dict[str, dict[str, np.ndarray]]) -> list[str]:
             if any(not np.array_equal(np.isnan(s), mask) for s in a):
                 fails.append(f'{p}: {name} NaN mask differs from wind_speed')
         for name in EADS:
-            if not np.array_equal(np.isnan(v[name]), mask):
+            e = v[name]
+            if not np.array_equal(np.isnan(e), mask):
                 fails.append(f'{p}: {name} NaN mask differs from wind_speed')
+            if (ef := e[np.isfinite(e)]).size and (ef.min() < 0 or ef.max() > 1):
+                fails.append(f'{p}: {name} outside [0, 1]')
         if ((v['ead_lower'] > v['ead'] + 1e-9) | (v['ead'] > v['ead_upper'] + 1e-9)).any():
             fails.append(f'{p}: ead outside [ead_lower, ead_upper]')
         if all(n in v for n in BOUNDS):
