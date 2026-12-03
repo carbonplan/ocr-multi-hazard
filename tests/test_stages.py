@@ -104,6 +104,9 @@ def test_write_buildings_then_regions(
     meta = pq.read_schema(buildings).metadata
     assert meta[b'dataset_title'] == b'fire' and b'tiger_vintage' in meta and b'notice' in meta
     assert meta[b'version'] == b'v2.0.0'
+    assert json.loads(meta[b'bins']) == {
+        v: list(h.bins) for h in RISKS[Risk.FIRE].hists for v in h.variables
+    }
 
     write_regions(OUT, [RegionLevel.BLOCK])
     files = list((root / 'output/fire/v2.0.0/vector/regions').rglob('*.geoparquet'))

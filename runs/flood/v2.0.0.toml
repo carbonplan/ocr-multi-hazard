@@ -18,3 +18,8 @@ levels = "auto"
 
 [kwargs.buildings]
 point_strategy = "ST_Centroid"
+
+[job.regions]  # 13 value columns across 155M buildings; r8gd puts /scratch/batch on NVMe
+vm_type = ["r8gd.8xlarge"]
+disk_size = "50 GiB"
+env = { TMPDIR = "/scratch/batch" }
