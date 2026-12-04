@@ -193,7 +193,8 @@ def tables(lat, lon, wind, ocean, source: str, every_node: bool, coast: Coast | 
     return steps, members
 
 
-def run(run_name: str = 'TCGI_CRH_PI') -> None:
+def run(run_name: str | None = None) -> None:
+    run_name = run_name or chaz.default_run()
     fs = store.s3()
     ocean = ocean_mask()
     coast = Coast(ocean)
@@ -248,7 +249,7 @@ def main() -> None:
     )
     sub = p.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run')
-    r.add_argument('--run', default='TCGI_CRH_PI', help='run under runs/era5 (chaz.run_name)')
+    r.add_argument('--run', help='run under runs/era5 (chaz.run_name); default chaz.default_run()')
     sub.add_parser('team')
     a = p.parse_args()
     if a.cmd == 'team':

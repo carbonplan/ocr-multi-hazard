@@ -244,19 +244,100 @@ def test_the_fit_options_change_winds_and_not_tracks(monkeypatch, tmp_path, opti
     if not (store.CACHE / store.FORCING / '2017' / 'A_201712.nc').exists():
         pytest.skip('needs the 2017 forcing in the local cache')
     runs = []
-    for chosen in ({}, options):
+    for chosen in (chaz.PUBLIC, {**chaz.PUBLIC, **options}):
         out = tmp_path / chaz.run_name('T', **chosen)
         out.mkdir()
         monkeypatch.setattr(chaz, 'run_dir', lambda name, out=out: out)
         chaz.run_one((2017, 0, 0.15, 2, 'TCGI_CRH_PI', chosen, chaz.ERA5))
         runs.append(xr.open_dataset(out / '2017_r000.nc').load())
     chaz.apply_options({})
-    default, changed = runs
+    public, changed = runs
     for name, value in recorded.items():
-        assert changed.attrs[name] == value != default.attrs[name]
+        assert changed.attrs[name] == value != public.attrs[name]
     for name in ('longitude', 'latitude', 'time', 'year'):
-        np.testing.assert_array_equal(default[name].values, changed[name].values)
-    assert not np.array_equal(default['Mwspd'].values, changed['Mwspd'].values, equal_nan=True)
+        np.testing.assert_array_equal(public[name].values, changed[name].values)
+    assert not np.array_equal(public['Mwspd'].values, changed['Mwspd'].values, equal_nan=True)
+
+
+UKESM = 'cmip6/UKESM1-0-LL/r1i1p1f2/historical'
+
+
+def test_era5_runs_with_the_shipped_regressions_default_to_the_fit_settings():
+    assert chaz.resolve({}, chaz.ERA5) == {**chaz.PUBLIC, **chaz.FIT_SETTINGS}
+    assert chaz.resolve({'land': 'fine'}, chaz.ERA5)['land'] == 'fine'
+    assert chaz.resolve({'land': None}, chaz.ERA5)['land'] == 'half'
+    refit = chaz.resolve({'intensity': 'refit', 'land': 'fine'}, chaz.ERA5)
+    assert refit == {**chaz.PUBLIC, 'intensity': 'refit', 'land': 'fine'}
+    chaz.apply_options(refit)
+    chaz.apply_options({})
+    assert chaz.resolve({}, UKESM) == chaz.PUBLIC
+    for options in ({'pi': 'nonzero'}, {'land': 'half'}):
+        with pytest.raises(ValueError):
+            chaz.resolve(options, UKESM)
+    with pytest.raises(ValueError):
+        chaz.resolve({'radius': '300'}, chaz.ERA5)
+    with pytest.raises(ValueError):
+        chaz.resolve({'land': 'radius'}, chaz.ERA5)
+
+
+def test_run_names_list_the_settings_that_differ_from_the_public_code():
+    assert chaz.run_name('TCGI_CRH_PI', **chaz.PUBLIC) == 'TCGI_CRH_PI'
+    assert (
+        chaz.default_run()
+        == 'TCGI_CRH_PI-land-half-landchange-step-pi-nonzero-normalization-training'
+    )
+    assert chaz.default_run(source=UKESM) == 'TCGI_CRH_PI'
+
+
+@pytest.mark.parametrize(
+    ('argv', 'expected'),
+    [
+        ([], {**chaz.PUBLIC, **chaz.FIT_SETTINGS}),
+        (['--land', 'shared'], {**chaz.PUBLIC, **chaz.FIT_SETTINGS, 'land': 'shared'}),
+        (['--source', UKESM], chaz.PUBLIC),
+    ],
+)
+def test_the_command_line_hands_launch_every_setting(monkeypatch, argv, expected):
+    import sys
+
+    launched = {}
+    monkeypatch.setattr(sys, 'argv', ['chaz', 'launch', '--years', '2017', *argv])
+    monkeypatch.setattr(chaz, 'launch', lambda *args: launched.update(args[-1]))
+    chaz.main()
+    chaz.apply_options({})
+    assert launched == expected
+
+
+def test_launch_passes_every_setting_to_the_tasks(monkeypatch):
+    from ocr.risks.hurricane import batch
+
+    calls = []
+    monkeypatch.setattr(batch, 'run', lambda module, args, **kw: calls.append((args, kw)))
+    monkeypatch.setattr(chaz.gv, 'source', chaz.ERA5)
+    chaz.launch([2017], 'TCGI_CRH_PI', 'm8g.xlarge', 1)
+    args, kw = calls[0]
+    assert {f'--{k}={v}' for k, v in chaz.resolve({}, chaz.ERA5).items()} <= set(args)
+    assert kw['name'] == f'chaz-run-era5-{chaz.default_run()}-2017-2017'
+
+
+def test_a_run_with_no_options_uses_the_fit_settings(monkeypatch, tmp_path):
+    import xarray as xr
+
+    monkeypatch.setattr(store, 'OFFLINE', True)
+    if not (store.CACHE / store.FORCING / '2017' / 'A_201712.nc').exists():
+        pytest.skip('needs the 2017 forcing in the local cache')
+    names = []
+    monkeypatch.setattr(chaz, 'run_dir', lambda name: names.append(name) or tmp_path)
+    chaz.run_one((2017, 0, 0.15, 2, 'TCGI_CRH_PI', {}, chaz.ERA5))
+    chaz.apply_options({})
+    attrs = xr.open_dataset(tmp_path / '2017_r000.nc').attrs
+    assert names == [chaz.default_run()]
+    assert attrs['predictor_normalization'] == f'{store.TUTORIAL}/observed_data.nc'
+    assert (attrs['land_mean'], attrs['land_change_end'], attrs['pi_mean']) == (
+        'half',
+        'step',
+        'nonzero',
+    )
 
 
 def test_training_normalization_is_the_tutorial_observed_data():

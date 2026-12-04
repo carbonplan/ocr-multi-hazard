@@ -20,9 +20,12 @@ seeding ratio follows CHAZvBeta's get_seeding_ratio: observed storms 1981-2005 o
 rate of 0.78, divided by the seeds our TCGI gives over those years. Storms that run past
 31 December stop there, as in the notebook.
 
+ERA5 runs with the shipped intensity regressions default to the settings of the sample those
+regressions were fit on (`FIT_SETTINGS`, fit-match.ipynb); other runs default to the public code's.
+
 Output goes to S3_ROOT/runs/{source}/{run}/{year}_r{NNN}.nc (`run_name`: the TCGI variant, plus
-any model option not at its default), in the layout of the published ERA5 track files, with each
-year's stage times in {year}_timing.csv.
+each setting that differs from the public code's), in the layout of the published ERA5 track files,
+with each year's stage times in {year}_timing.csv.
 
     python -m ocr.risks.hurricane.chaz <command>
 
@@ -139,7 +142,7 @@ def steering_factor(a: xr.DataArray) -> xr.DataArray:
     return a
 
 
-# default first; normalization: see meanstd_for
+# the public CHAZ code's setting first; normalization: see meanstd_for
 OPTIONS = {
     'steering': ('lower', 'diagonal'),
     'land': ('shared', 'separate', 'fine', 'half'),
@@ -152,8 +155,43 @@ OPTIONS = {
 }
 
 
+PUBLIC = {key: choices[0] for key, choices in OPTIONS.items()}
+
+# the settings of the sample the shipped intensity regressions were fit on (fit-match.ipynb)
+FIT_SETTINGS = {'land': 'half', 'landchange': 'step', 'pi': 'nonzero', 'normalization': 'training'}
+
+
+def resolve(options: dict[str, str | None], source: str) -> dict[str, str]:
+    """Every setting of a run on `source`: the chosen ones, and defaults for the rest. ERA5 runs
+    with the shipped regressions default to FIT_SETTINGS, other runs to the public code's."""
+    chosen = {key: value for key, value in options.items() if value is not None}
+    unknown = sorted(set(chosen) - set(OPTIONS))
+    if unknown:
+        raise ValueError(f'unknown options {unknown}')
+    settings = dict(PUBLIC)
+    if source == ERA5 and chosen.get('intensity', PUBLIC['intensity']) == 'tutorial':
+        settings.update(FIT_SETTINGS)
+    settings.update(chosen)
+    for key, value in settings.items():
+        if value not in OPTIONS[key]:
+            raise ValueError(f'{key}={value!r}; expected one of {OPTIONS[key]}')
+    if source != ERA5 and (settings['pi'] == 'nonzero' or settings['land'] == 'half'):
+        raise ValueError(
+            "a climate model's normalization is built from PI averages that include zeros and the "
+            '2-degree land mean; pi=nonzero and land=half need a normalization built to match'
+        )
+    return settings
+
+
+def default_run(tcgi_name: str = 'TCGI_CRH_PI', source: str = ERA5) -> str:
+    """Name of the run `chaz` makes on `source` with no options."""
+    return run_name(tcgi_name, **resolve({}, source))
+
+
 def run_name(tcgi_name: str, **options: str) -> str:
-    """Directory of a run under RUNS: the TCGI variant, then each option not at its default."""
+    """Directory of a run under RUNS: the TCGI variant, then each setting that differs from the
+    public code's. A setting left out counts as the public code's, so pass a run's full settings
+    (resolve)."""
     parts = [tcgi_name]
     for key, choices in OPTIONS.items():
         value = options.get(key, choices[0])
@@ -299,6 +337,7 @@ def genesis_multiplier(tcgi_name: str) -> np.ndarray | float:
 
 
 def apply_options(options: dict[str, str]) -> None:
+    """Set gv from a run's settings (resolve); a setting left out is the public code's."""
     for key, choices in OPTIONS.items():
         setattr(gv, key, options.get(key, choices[0]))
     if gv.intensity != 'tutorial' and gv.land != 'fine':
@@ -1229,19 +1268,17 @@ def run_one(task):
     """One track realization with its intensity members; returns stage times."""
     global yearTC
     year, ichaz, ratio, n_members, tcgi_name, options, source = task
+    settings = resolve(options, source)
     gv.source = source
     gv.meanstd = meanstd_for(
-        source,
-        options.get('normalization', 'model'),
-        options.get('intensity', 'tutorial'),
-        options.get('fit', OPTIONS['fit'][0]),
+        source, settings['normalization'], settings['intensity'], settings['fit']
     )
-    out = run_dir(run_name(tcgi_name, **options)) / f'{year}_r{ichaz:03d}.nc'
+    out = run_dir(run_name(tcgi_name, **settings)) / f'{year}_r{ichaz:03d}.nc'
     if out.exists():
         return None
     yearTC = year
     gv.TCGIinput = tcgi_name
-    apply_options(options)
+    apply_options(settings)
     seed = year * 1000 + ichaz
     random.seed(seed)
     np.random.seed(seed)
@@ -1349,9 +1386,9 @@ def run(
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor, as_completed
 
-    options = options or {}
-    out_dir = run_dir(run_name(tcgi_name, **options))
-    tasks = [(year, r, ratio, members, tcgi_name, options, gv.source) for r in realizations]
+    settings = resolve(options or {}, gv.source)
+    out_dir = run_dir(run_name(tcgi_name, **settings))
+    tasks = [(year, r, ratio, members, tcgi_name, settings, gv.source) for r in realizations]
     timing_path = out_dir / f'{year}_timing.csv'
     t_start = time.perf_counter()
     # a worker killed by the OS breaks the pool and raises here, so the task fails and retries
@@ -1400,13 +1437,13 @@ def prefetch(year: int, tcgi_name: str) -> None:
 
 
 def task(year: int, tcgi_name: str, options: dict[str, str] | None = None) -> None:
-    options = options or {}
-    apply_options(options)
+    settings = resolve(options or {}, gv.source)
+    apply_options(settings)
     ratio = seeding_ratio(tcgi_name, gv.source)
-    print(f'{gv.source} {tcgi_name}: seeding ratio {ratio:.4f}; options {options}', flush=True)
+    print(f'{gv.source} {tcgi_name}: seeding ratio {ratio:.4f}; settings {settings}', flush=True)
     prefetch(year, tcgi_name)
-    run(year, tcgi_name, list(range(REALIZATIONS)), MEMBERS, os.cpu_count() or 1, ratio, options)
-    name = run_name(tcgi_name, **options)
+    run(year, tcgi_name, list(range(REALIZATIONS)), MEMBERS, os.cpu_count() or 1, ratio, settings)
+    name = run_name(tcgi_name, **settings)
     files = store.push(
         f'runs/{gv.source}/{name}',
         fragment=f'run-{gv.source.replace("/", "-")}-{name}-{year}',
@@ -1424,8 +1461,8 @@ def launch(
     spot: bool = True,
     options: dict[str, str] | None = None,
 ) -> None:
-    options = options or {}
-    name = run_name(tcgi_name, **options)
+    settings = resolve(options or {}, gv.source)
+    name = run_name(tcgi_name, **settings)
     batch.run(
         'chaz',
         [
@@ -1434,7 +1471,7 @@ def launch(
             tcgi_name,
             '--source',
             gv.source,
-            *(f'--{k}={v}' for k, v in options.items()),
+            *(f'--{k}={v}' for k, v in settings.items()),
         ],
         name=f'chaz-run-{gv.source}-{name}-{years[0]}-{years[-1]}',
         over=years,
@@ -1452,7 +1489,7 @@ def add_source(parser) -> None:
 
 def add_options(parser) -> None:
     for key, choices in OPTIONS.items():
-        parser.add_argument(f'--{key}', default=choices[0], choices=choices)
+        parser.add_argument(f'--{key}', choices=choices, help='default: see resolve')
 
 
 def main():
@@ -1483,8 +1520,11 @@ def main():
     add_options(la)
     add_source(la)
     a = p.parse_args()
-    gv.source, gv.meanstd = a.source, meanstd_for(a.source, a.normalization, a.intensity, a.fit)
-    options = {k: getattr(a, k) for k in OPTIONS if getattr(a, k, OPTIONS[k][0]) != OPTIONS[k][0]}
+    options = resolve({key: getattr(a, key) for key in OPTIONS}, a.source)
+    gv.source = a.source
+    gv.meanstd = meanstd_for(
+        a.source, options['normalization'], options['intensity'], options['fit']
+    )
     apply_options(options)
     if a.cmd == 'run':
         ratio = a.ratio if a.ratio is not None else seeding_ratio(a.tcgi, a.source)

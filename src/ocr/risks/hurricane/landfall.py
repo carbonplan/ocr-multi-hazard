@@ -48,7 +48,7 @@ import pandas as pd
 import xarray as xr
 from scipy.spatial import cKDTree
 
-from ocr.risks.hurricane import store, team
+from ocr.risks.hurricane import chaz, store, team
 
 YEARS = (1981, 2019)
 TS, HU, MH = 34.0, 64.0, 96.0  # kt
@@ -672,8 +672,9 @@ def compare(obs: pd.DataFrame, runs: dict[str, tuple[pd.DataFrame, int]]) -> pd.
     return pd.DataFrame(cols)
 
 
-def run(run_name: str = 'TCGI_CRH_PI') -> pd.DataFrame:
-    """Tables of IBTrACS and the run runs/era5/{run_name}."""
+def run(run_name: str | None = None) -> pd.DataFrame:
+    """Tables of IBTrACS and the run runs/era5/{run_name}, by default chaz.default_run()."""
+    run_name = run_name or chaz.default_run()
     land = USLand()
     lee_obs, lee_ours = [], []
     obs = observed(land, ibtracs_csv(store.s3()), lee_obs)
@@ -806,17 +807,17 @@ def main() -> None:
     )
     sub = p.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('run')
-    r.add_argument('--run', default='TCGI_CRH_PI', help='run under runs/era5 (chaz.run_name)')
+    r.add_argument('--run', help='run under runs/era5 (chaz.run_name); default chaz.default_run()')
     t = sub.add_parser('team')
     t.add_argument('--workers', type=int, default=5, help='files at once, about 3.4 GB each')
     w = sub.add_parser('rows')
     w.add_argument('--source', default='era5', help="'era5' or 'cmip6/{model}/{member}/{exp}'")
-    w.add_argument('--run', default='TCGI_CRH_PI', help='chaz.run_name')
+    w.add_argument('--run', help='chaz.run_name; default chaz.default_run(source=...)')
     w.add_argument('--years', required=True, help='first-last, e.g. 1995-2014')
     a = p.parse_args()
     if a.cmd == 'rows':
         y0, y1 = (int(x) for x in a.years.split('-'))
-        save_rows(a.source, a.run, (y0, y1))
+        save_rows(a.source, a.run or chaz.default_run(source=a.source), (y0, y1))
         return
     pd.set_option('display.width', 250)
     pd.set_option('display.max_columns', 20)
