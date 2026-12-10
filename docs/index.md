@@ -73,6 +73,7 @@ methods/fire-risk/score-bins
 methods/fire-risk/evaluation
 methods/flood-risk/overview
 methods/flood-risk/evaluation
+methods/hurricane-risk/score-bins
 ```
 
 ```{toctree}
