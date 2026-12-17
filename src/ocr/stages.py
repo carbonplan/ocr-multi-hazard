@@ -32,10 +32,8 @@ FIRE_RPS_BINS = (0.01, 0.02, 0.035, 0.06, 0.1, 0.2, 0.5, 1, 3, 100)
 # 0.001 (bp_2011 p50 0.004, p99 0.046; bp_2047 p50 0.006, p99 0.105). Candidate from those:
 # (0.0005, 0.001, 0.0015, 0.0025, 0.004, 0.006, 0.01, 0.02, 0.05, 1).
 FIRE_BP_BINS = tuple(b / 100 for b in FIRE_RPS_BINS)
-# fdp is a 0-1 probability (continuous, no zeros); bins fit on CONUS buildings (153.5M valid)
-# so score 1..10 building shares decrease monotonically (same method as fire's score-bins.ipynb).
-FLOOD_FDP_BINS_PCT = (36, 45, 52, 58, 64, 70, 76, 85, 99, 100)
-FLOOD_FDP_BINS = tuple(b / 100 for b in FLOOD_FDP_BINS_PCT)
+# fdp is a 0-1 probability (continuous, no zeros), in even 10% bins.
+FLOOD_FDP_BINS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
 
 
 def positive(*cols: str) -> str:
