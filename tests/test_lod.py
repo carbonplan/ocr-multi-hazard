@@ -41,8 +41,7 @@ def buildings(tmp_path):
     return path
 
 
-def test_buildings_lod_keeps_every_building(buildings, tmp_path, monkeypatch):
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path / 'store'))
+def test_buildings_lod_keeps_every_building(buildings, local_root):
     fire = RISKS['fire']
     write_buildings_lod(
         buildings,
@@ -52,7 +51,7 @@ def test_buildings_lod_keeps_every_building(buildings, tmp_path, monkeypatch):
         workers=1,
         log=lambda *_: None,
     )
-    dest = tmp_path / 'store/output/fire/buildings.parquet'
+    dest = local_root / 'output/fire/buildings.parquet'
     validate(str(dest))
 
     out = pq.ParquetFile(dest)
@@ -86,14 +85,13 @@ def test_buildings_lod_keeps_every_building(buildings, tmp_path, monkeypatch):
     assert drawn(EVERY_FROM_ZOOM).all()
 
 
-def test_buildings_lod_reruns_on_its_own_output(buildings, tmp_path, monkeypatch):
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path / 'store'))
+def test_buildings_lod_reruns_on_its_own_output(buildings, local_root):
     fire = RISKS['fire']
     kw = {'shown': fire.lod_shown, 'carry': fire.lod_carry, 'workers': 1, 'log': lambda *_: None}
     write_buildings_lod(buildings, 'a/buildings.parquet', **kw)
-    first = tmp_path / 'store/a/buildings.parquet'
+    first = local_root / 'a/buildings.parquet'
     write_buildings_lod(first, 'b/buildings.parquet', **kw)
-    second = tmp_path / 'store/b/buildings.parquet'
+    second = local_root / 'b/buildings.parquet'
     validate(str(second))
     a, b = pq.ParquetFile(first), pq.ParquetFile(second)
     assert b.metadata.num_rows == a.metadata.num_rows

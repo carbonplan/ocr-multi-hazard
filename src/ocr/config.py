@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated
 
 import icechunk
+import obstore
 import pydantic_settings
 from obstore.auth.boto3 import Boto3CredentialProvider
 from obstore.store import LocalStore, S3Store
@@ -61,6 +62,14 @@ class StorageConfig(pydantic_settings.BaseSettings):
             return icechunk.local_filesystem_storage(str(self.local_root / prefix))
         return icechunk.s3_storage(bucket=self.bucket, prefix=prefix, region=self.region)
 
+    def exists(self, key: str) -> bool:
+        """Whether the object `key` exists. A prefix is not an object."""
+        try:
+            obstore.head(self.object_store(), key)
+        except FileNotFoundError:
+            return False
+        return True
+
 
 class Risk(StrEnum):
     FIRE = 'fire'
@@ -90,7 +99,7 @@ class OutputPaths:
     """Bucket-relative output keys for one risk version. Resolve with StorageConfig.uri / icechunk_storage.
 
     >>> cfg, out = StorageConfig(), OutputPaths(Risk.FLOOD, 'v2.0.0')
-    >>> repo = icechunk.Repository.open(cfg.icechunk_storage(out.store))
+    >>> repo = open_store(out)
     >>> write_geoparquet(tbl, cfg.uri(out.buildings))
     """
 
@@ -116,3 +125,8 @@ class OutputPaths:
     def regions(self) -> str:
         """Prefix for region files (nation, states, per-state counties/tracts/blocks)."""
         return f'{self.root}/vector/regions'
+
+
+def open_store(out: OutputPaths) -> icechunk.Repository:
+    """The existing icechunk repo at `out.store`; raises if there is none."""
+    return icechunk.Repository.open(StorageConfig().icechunk_storage(out.store))

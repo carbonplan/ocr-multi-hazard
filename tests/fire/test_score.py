@@ -14,7 +14,7 @@ from icechunk.xarray import to_icechunk
 from typer.testing import CliRunner
 
 from ocr import cli, stages
-from ocr.config import OutputPaths, Risk, StorageConfig
+from ocr.config import OutputPaths, Risk, open_store
 from ocr.risks.fire import model, score
 
 R = 512  # big enough that topozarr's chunks (256) sit inside a region shard
@@ -43,8 +43,7 @@ def _risk(*, y_slice: slice, x_slice: slice) -> xr.Dataset:
 
 
 @pytest.fixture(autouse=True)
-def grid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
+def grid(local_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(stages.TASK_INPUT, raising=False)
     g = types.SimpleNamespace(
         ds=xr.Dataset(coords={'latitude': LAT, 'longitude': LON, 'spatial_ref': 0}),
@@ -57,12 +56,8 @@ def grid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model, 'check_proj_grids', lambda: None)  # offline; tested below
 
 
-def _repo() -> icechunk.Repository:
-    return icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-
-
 def _open() -> xr.Dataset:
-    session = _repo().readonly_session('main')
+    session = open_store(OUT).readonly_session('main')
     return xr.open_zarr(session.store, group='0', consolidated=False).load()
 
 
@@ -124,7 +119,7 @@ def test_resume_plans_only_missing_regions() -> None:
     y, x = _slices('y1_x1')
     assert np.isnan(_open().rps_2011.sel(latitude=y, longitude=x)).all()
     assert score.parts(OUT, region_ids=['y0_x0', 'y1_x1']) == ['y1_x1']
-    region_ids = {s.metadata.get('region_id') for s in _repo().ancestry(branch='main')}
+    region_ids = {s.metadata.get('region_id') for s in open_store(OUT).ancestry(branch='main')}
     assert region_ids == {None, *IDS[:3]}
 
 
@@ -137,7 +132,7 @@ def test_bad_region_ids_raise(region_ids: list[str]) -> None:
 def test_same_base_sessions_all_commit() -> None:
     # Every task opens its session before any other commits; same-row regions share latitude.
     score.parts(OUT)
-    repo = _repo()
+    repo = open_store(OUT)
     sessions = [repo.writable_session('main') for _ in IDS]
     for s, r in zip(sessions, IDS, strict=True):
         y, x = _slices(r)
@@ -153,7 +148,7 @@ def test_stage_overwrite_rewrites_every_region() -> None:
     stages.score(spec, OUT, overwrite=False)
     stages.score(spec, OUT, overwrite=False)  # resume: nothing left to write
     stages.score(spec, OUT, overwrite=True)
-    commits = [s.metadata.get('region_id') for s in _repo().ancestry(branch='main')]
+    commits = [s.metadata.get('region_id') for s in open_store(OUT).ancestry(branch='main')]
     assert sorted(c for c in commits if c) == IDS
 
 
@@ -164,9 +159,9 @@ def test_new_regions_drop_stale_pyramid() -> None:
     stages.score(spec, OUT, overwrite=False, region_ids=IDS[:2])
     stages.pyramid(spec, OUT, overwrite=False, **kw)
     stages.score(spec, OUT, overwrite=False, region_ids=IDS[:2])  # nothing new: levels kept
-    assert '1' in zarr.open_group(_repo().readonly_session('main').store, mode='r')
+    assert '1' in zarr.open_group(open_store(OUT).readonly_session('main').store, mode='r')
     stages.score(spec, OUT, overwrite=False)
-    root = zarr.open_group(_repo().readonly_session('main').store, mode='r')
+    root = zarr.open_group(open_store(OUT).readonly_session('main').store, mode='r')
     assert list(root.group_keys()) == ['0'] and 'multiscales' not in root.attrs
     assert score.parts(OUT) == []
 
@@ -176,7 +171,7 @@ def test_score_then_pyramid_through_cli() -> None:
     args = ['stage', '--version', 'v0.0.1', '--kwargs', json.dumps(kwargs), 'fire']
     r = CliRunner().invoke(cli.app, [*args, 'score', 'pyramid'])
     assert r.exit_code == 0, r.output
-    session = _repo().readonly_session('main')
+    session = open_store(OUT).readonly_session('main')
     level = xr.open_zarr(session.store, group='1', consolidated=False)
     assert level.sizes == {'latitude': R, 'longitude': R}
 
@@ -214,7 +209,7 @@ def test_real_grid_encoding_and_edge_regions(monkeypatch: pytest.MonkeyPatch) ->
     for r in score.parts(OUT):
         score.write_region(OUT, r)
     assert score.parts(OUT) == []
-    ds = xr.open_zarr(_repo().readonly_session('main').store, group='0', consolidated=False)
+    ds = xr.open_zarr(open_store(OUT).readonly_session('main').store, group='0', consolidated=False)
     assert ds.rps_2011.encoding['chunks'] == (375, 375)
     assert ds.rps_2011.encoding['shards'] == (6000, 4500)
     for r in ids:
