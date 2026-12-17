@@ -286,18 +286,21 @@ Flood:
 
 #### Map columns
 
-The file also carries the columns the web map draws tiles from. `lod` is about 28% of the file,
-and `SELECT *` or a read without a column list downloads it, so leave these columns out of analysis
-reads: `SELECT * EXCLUDE (bbox, hilbert, lod)` in DuckDB, or `columns=[...]` in GeoPandas. A query can
-still filter on `bbox` without selecting it.
+The file also carries the columns the web map draws tiles from. `lod` and `lod_attributes` are a large
+share of the file, and `SELECT *` or a read without a column list downloads them, so leave these columns
+out of analysis reads: `SELECT * EXCLUDE (bbox, hilbert, lod, lod_attributes)` in DuckDB, or
+`columns=[...]` in GeoPandas. A query can still filter on `bbox` without selecting it. The values in
+`lod_attributes` are stored for tiles and do not line up with the rows beside them; read the source
+columns of the same names.
 
 | Column    | Type   | Description                                                                                                                            |
 | --------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `bbox`    | struct | Bounding box covering (float32, rounded outward), with page statistics                                                                 |
 | `hilbert` | int64  | Hilbert index of each building's tile, the file's sort order                                                                           |
-| `lod`     | struct | Simplified geometry for each overview zoom, with `rps_2011` and `rps_2047` (flood: `fdp`) at half precision, in the [geoparquet-lod][lod] packed form |
+| `lod`     | struct | Simplified geometry for each overview zoom, in the [tiled-geoparquet][lod] packed form |
+| `lod_attributes` | struct | Tile values for each overview zoom, at half precision: `rps_2011`, `rps_2047`, `bp_2011` and `bp_2047` for fire, `fdp` for flood |
 
-[lod]: https://github.com/Shane98c/geoparquet-lod
+[lod]: https://github.com/carbonplan/tiled-geoparquet
 
 ### Storage characteristics
 
@@ -306,9 +309,9 @@ still filter on `bbox` without selecting it.
 | **Format**            | GeoParquet (schema version 1.1.0)                                              |
 | **Compression**       | zstd                                                                           |
 | **Geometry Encoding** | WKB                                                                            |
-| **Spatial Index**     | Covering bounding box (bbox), Hilbert order and a geoparquet-lod spatial index |
+| **Spatial Index**     | Covering bounding box (bbox), Hilbert order and a tiled-geoparquet spatial index |
 | **Coverage**          | CONUS-wide, single consolidated file                                           |
-| **Aggregation**       | Consolidated from regional processing via DuckDB and geoparquet-lod            |
+| **Aggregation**       | Consolidated from regional processing via DuckDB and tiled-geoparquet            |
 
 ### Data quality
 

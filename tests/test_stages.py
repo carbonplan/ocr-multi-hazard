@@ -10,8 +10,8 @@ import pyarrow.parquet as pq
 import pytest
 import shapely
 import xarray as xr
-from geoparquet_lod import validate
 from pydantic import ValidationError
+from tiled_geoparquet import validate
 
 from ocr import stages
 from ocr.config import OutputPaths, Risk
@@ -121,6 +121,7 @@ def test_write_buildings_then_regions(
         schema = pq.read_schema(f)
         geo = json.loads(schema.metadata[b'geo'])
         assert 'lod_columns' not in geo  # LOD info stays in the buildings file
+        assert b'lod_spatial_index' not in schema.metadata
         assert b'notice' in schema.metadata and schema.metadata[b'version'] == b'v2.0.0'
         assert {'rps_2011_mean', 'rps_2011_median', 'rps_2011_hist'} <= set(schema.names)
 

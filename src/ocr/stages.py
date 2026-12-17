@@ -124,7 +124,7 @@ def write_buildings(
     """
     h = RISKS[out.risk]
     with tempfile.TemporaryDirectory(dir=temp_dir) as tmp:
-        # geoparquet-lod reads its source several times, so sampling stages a local file.
+        # tiled-geoparquet reads its source several times, so sampling stages a local file.
         src = Path(tmp) / 'buildings.parquet'
         sample_buildings(
             ds,

@@ -29,8 +29,8 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 
 import duckdb
-import geoparquet_lod
 import obstore
+import tiled_geoparquet
 import typer
 
 from ocr.buildings import CONUS
@@ -49,7 +49,7 @@ LICENSE = 'Public domain (US Government work)'
 PREFIX = 'input/historic/storm_events'
 RAW_PREFIX = f'{PREFIX}/raw'
 ZOOMS = list(range(11))
-THINNING = geoparquet_lod.density_budget()
+THINNING = tiled_geoparquet.density_budget()
 # Fields copied into the overviews for styling and filtering; the web reads the rest from the rows.
 CARRY = ['year', 'type']
 SCM_FALLBACK_VERSION = '999'
@@ -92,13 +92,13 @@ def source_metadata(sha256: Mapping[str, str], *, retrieved: date) -> dict[str, 
 
 
 def ocr_version() -> str:
-    """The ocr version, whose commit also pins geoparquet-lod in pyproject.toml."""
+    """The ocr version, whose commit also pins tiled-geoparquet in pyproject.toml."""
     version = importlib_metadata.version('ocr')
     return f'unknown ({version})' if version == SCM_FALLBACK_VERSION else version
 
 
 def processing_metadata() -> dict[str, str]:
-    """What shaped the output that geoparquet-lod doesn't already record (it writes zooms, carried fields and thinning)."""
+    """What shaped the output that tiled-geoparquet doesn't already record (it writes zooms, carried fields and thinning)."""
     return {'storm_events_ocr_version': ocr_version()}
 
 
@@ -181,7 +181,7 @@ def write_local(
     out = out_dir / 'storm_events_floods.parquet'
     meta = processing_metadata() | dict(metadata or {})
     with tempfile.TemporaryDirectory(dir=temp_dir) as tmp, duckdb_connect() as con:
-        # geoparquet-lod reads its source several times, so it needs a file, not a stream.
+        # tiled-geoparquet reads its source several times, so it needs a file, not a stream.
         staged = Path(tmp) / 'floods.parquet'
         write_relation(reports(con, csv_paths), meta, staged)
         repeated = con.execute(
@@ -189,12 +189,12 @@ def write_local(
         ).fetchone()[0]
         if repeated:
             raise ValueError(f'{repeated} reports repeat an event_id; read each year from one file')
-        geoparquet_lod.write(
+        tiled_geoparquet.write(
             str(staged),
             out,
             zooms=ZOOMS,
             thinning=THINNING,
-            carry=CARRY,
+            attributes=CARRY,
             metadata=meta,
             temp_dir=tmp,
         )

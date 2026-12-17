@@ -52,10 +52,11 @@ def write_relation(
 
 
 def kv_metadata(con: duckdb.DuckDBPyConnection, path: str) -> dict[str, str]:
-    """The parquet's own key/value metadata, minus what the GeoParquet writer regenerates."""
+    """The parquet's own key/value metadata, minus what the GeoParquet and tiled-geoparquet writers regenerate."""
     return dict(
         con.execute(
-            "SELECT decode(key), decode(value) FROM parquet_kv_metadata($p) WHERE decode(key) NOT IN ('geo', 'ARROW:schema')",
+            'SELECT decode(key), decode(value) FROM parquet_kv_metadata($p) '
+            "WHERE decode(key) NOT IN ('geo', 'ARROW:schema', 'lod_spatial_index')",
             {'p': path},
         ).fetchall()
     )

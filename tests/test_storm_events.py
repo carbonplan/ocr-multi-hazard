@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
-import geoparquet_lod
 import pytest
+import tiled_geoparquet
 
 from ocr.duck import duckdb_connect
 from ocr.historic import storm_events
@@ -285,8 +285,8 @@ def test_write_local_builds_geoparquet_and_overviews_with_provenance(csv_paths, 
                 'SELECT decode(key), decode(value) FROM parquet_kv_metadata($p)', {'p': str(out)}
             ).fetchall()
         )
-    lod_meta = json.loads(kv['geo'])[geoparquet_lod.LOD_KEY]
-    geoparquet_lod.validate(str(out))
+    lod_meta = json.loads(kv['geo'])[tiled_geoparquet.LOD_KEY]
+    tiled_geoparquet.validate(str(out))
     assert out.name == 'storm_events_floods.parquet'
     assert ids == KEPT
     assert dates == ('2019-05-09', '2019-05-10')
