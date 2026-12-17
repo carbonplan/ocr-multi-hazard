@@ -105,33 +105,39 @@ def test_score(cfg: StorageConfig) -> None:
         cfg.icechunk_storage(f'{INPUT_PREFIX}/{STORE}')
     ).lookup_branch('main')
 
-    keep = base.lon.values < -79.75
-    assert np.isnan(base['ead_2000'].values[:, ~keep]).all()
+    keep = base.lon < -79.75
+    assert base['ead_2000'].isel(lon=~keep).isnull().all()
+    got = base.isel(lon=keep).drop_vars('spatial_ref')
     wind_bands = BANDS['exceedance_intensity']
-    for i, lat in enumerate(base.lat.values):
-        for j, lon in enumerate(base.lon.values[keep]):
-            # ERA5: the nearest 1/20 deg raster cell, unchanged, and its ead
-            src = era5.sel(lat=lat, lon=lon, method='nearest')
-            assert abs(src.lat - lat) <= ERA5_STEP / 2 + 1e-6
-            assert abs(src.lon - lon) <= ERA5_STEP / 2 + 1e-6
-            w = np.array([src[b].values for b in wind_bands], 'float32')
-            got = base['wind_speed_2000'].values[:, i, j]
-            np.testing.assert_array_equal(got, w)
-            want = impact.ead(w[:, None]).astype('float32')[0]
-            np.testing.assert_array_equal(base['ead_2000'].values[i, j], want)
-            # GCM: the median over GCMs of each variable
-            cell = gcm.sel(lat=lat, lon=lon, method='nearest').sel(
-                scenario='ssp370', period='fut2', variant='CRH'
-            )
-            w = np.stack([cell[b].values for b in wind_bands]).astype('float32')  # (rp, gcm)
-            if np.isnan(w).all():
-                assert np.isnan(base['ead_2090'].values[i, j])
-                continue
-            np.testing.assert_array_equal(
-                base['wind_speed_2090'].values[:, i, j], np.nanmedian(w, axis=1)
-            )
-            eads = impact.ead(w, impact.V_HALF_UPPER).astype('float32')
-            np.testing.assert_array_equal(base['ead_upper_2090'].values[i, j], np.nanmedian(eads))
+    rp = xr.DataArray(np.array(impact.RETURN_PERIODS, 'int32'), dims='return_period')
+
+    # ERA5: the nearest 1/20 deg raster cell, unchanged, and its ead
+    src = era5.sel(
+        lat=got.lat, lon=got.lon, method='nearest', tolerance=ERA5_STEP / 2 + 1e-6
+    ).assign_coords(lat=got.lat, lon=got.lon)
+    w_era5 = xr.concat([src[b] for b in wind_bands], dim=rp).astype('float32')
+    xr.testing.assert_equal(got['wind_speed_2000'], w_era5)
+    xr.testing.assert_equal(
+        got['ead_2000'],
+        xr.DataArray(
+            impact.ead(w_era5.values).astype('float32'), coords={'lat': got.lat, 'lon': got.lon}
+        ),
+    )
+
+    # GCM: the median over GCMs of each variable
+    cell = (
+        gcm.sel(scenario='ssp370', period='fut2', variant='CRH', drop=True)
+        .sel(lat=got.lat, lon=got.lon, method='nearest', tolerance=(STEP - score.STEP) / 2 + 1e-6)
+        .assign_coords(lat=got.lat, lon=got.lon)
+    )
+    w_gcm = xr.concat([cell[b] for b in wind_bands], dim=rp).astype('float32')
+    xr.testing.assert_equal(got['wind_speed_2090'], w_gcm.median('gcm'))
+    eads = xr.DataArray(
+        impact.ead(w_gcm.values, impact.V_HALF_UPPER).astype('float32'),
+        dims=w_gcm.dims[1:],
+        coords={d: w_gcm.coords[d] for d in w_gcm.dims[1:]},
+    )
+    xr.testing.assert_equal(got['ead_upper_2090'], eads.median('gcm'))
 
     point = _open(cfg, 'point').load()
     names = point.layer.attrs['flag_meanings'].split()
@@ -196,10 +202,11 @@ def test_score_refuses_an_existing_store(cfg: StorageConfig) -> None:
 def test_check_stops_before_writing(cfg: StorageConfig, monkeypatch: pytest.MonkeyPatch) -> None:
     real = score._period
 
-    def falling(wind, thr):
+    def falling(wind: xr.DataArray, thr: xr.Dataset) -> xr.Dataset:
         out = real(wind, thr)
-        out['wind_speed'] = out['wind_speed'][::-1].copy()
-        return out
+        return out.assign(
+            wind_speed=(out['wind_speed'].dims, out['wind_speed'].values[::-1].copy())
+        )
 
     monkeypatch.setattr(score, '_period', falling)
     with pytest.raises(ValueError, match='wind_speed falls with return period'):
@@ -207,58 +214,63 @@ def test_check_stops_before_writing(cfg: StorageConfig, monkeypatch: pytest.Monk
     assert not (cfg.local_root / OUT.store).exists()
 
 
-def test_nest() -> None:
-    coarse = 25 + np.arange(12) * STEP
-    fine = 25 + (np.arange(4) + 0.5) / 24
-    np.testing.assert_array_equal(score._nest(coarse, fine), [0, 1, 1, 2])
-    with pytest.raises(ValueError, match='straddles'):
-        score._nest(coarse + STEP / 4, fine)
-    with pytest.raises(ValueError, match='does not cover'):
-        score._nest(coarse[2:], fine)
-
-
-def test_nearest() -> None:
-    raster = 25 + np.arange(11) * ERA5_STEP
-    fine = 25 + (np.arange(4) + 0.5) / 24
-    np.testing.assert_array_equal(score._nearest(raster, fine), [0, 1, 2, 3])
-    with pytest.raises(ValueError, match='not evenly spaced'):
-        score._nearest(np.array([25.0, 25.05, 25.12]), fine)
-    with pytest.raises(ValueError, match='does not cover'):
-        score._nearest(raster[2:], fine)
+def test_read_inputs_rejects_uncovered_and_straddling_grids(cfg: StorageConfig) -> None:
+    lat = score._fine_axis(BBOX[1], BBOX[3], score.STEP)
+    lon = score._fine_axis(BBOX[0], BBOX[2], score.STEP)
+    # Outside the input coverage (caught on ERA5 period 2000)
+    with pytest.raises(ValueError, match='2000: input grid does not match output grid'):
+        score.read_inputs(cfg, 'ssp370', 'CRH', lat + 10.0, lon)
+    # Fine grid shifted by a quarter GCM cell straddles two 1/12 deg cells (caught on GCM 2050)
+    with pytest.raises(ValueError, match='2050: input grid does not match output grid'):
+        score.read_inputs(cfg, 'ssp370', 'CRH', lat + STEP / 4, lon)
 
 
 def test_gcm_exceedance_median_counts_zero_exceedance_models() -> None:
     # 6 covering GCMs: cell (0, 0) only 1 reaches 50 m/s -> median rate is 0 -> NaN RP;
     # cell (0, 1) 4 reach 50 m/s -> median rate is avg of 3rd & 4th sorted rates.
-    rp = len(impact.RETURN_PERIODS)
-    wind = np.broadcast_to(
-        np.linspace(20.0, 60.0, rp, dtype='float32')[:, None, None, None], (rp, 6, 1, 2)
-    ).copy()
+    rp = np.array(impact.RETURN_PERIODS, 'int32')
+    wind = xr.DataArray(
+        np.broadcast_to(
+            np.linspace(20.0, 60.0, rp.size, dtype='float32')[:, None, None, None],
+            (rp.size, 6, 1, 2),
+        ).copy(),
+        dims=('return_period', 'gcm', 'lat', 'lon'),
+        coords={'return_period': rp},
+    )
     thr_33 = np.full((6, 1, 2), 10.0, dtype='float32')
     thr_50 = np.full((6, 1, 2), np.nan, dtype='float32')
     thr_50[0, 0, 0] = 50.0  # 1 of 6 -> rates [0, 0, 0, 0, 0, 1/50] -> median 0 -> NaN
     thr_50[:4, 0, 1] = [10.0, 20.0, 50.0, 100.0]  # rates [0, 0, 0.01, 0.02, 0.05, 0.1] -> med 0.015
-    out = score._period(wind, {'thr_33': thr_33, 'thr_50': thr_50})
-    assert np.isnan(out['rp_exceed_50'][0, 0])
-    np.testing.assert_allclose(out['rp_exceed_50'][0, 1], 1.0 / 0.015, rtol=1e-5)
+    thr = xr.Dataset(
+        {'thr_33': (('gcm', 'lat', 'lon'), thr_33), 'thr_50': (('gcm', 'lat', 'lon'), thr_50)}
+    )
+    out = score._period(wind, thr)
+    assert np.isnan(out['rp_exceed_50'].values[0, 0])
+    np.testing.assert_allclose(out['rp_exceed_50'].values[0, 1], 1.0 / 0.015, rtol=1e-5)
 
 
 def test_check_rejects_out_of_range_ead_and_infinities() -> None:
-    rp = len(impact.RETURN_PERIODS)
-    wind = np.broadcast_to(
-        np.linspace(20.0, 40.0, rp, dtype='float32')[:, None, None], (rp, 2, 2)
-    ).copy()
-    thr = {
-        'thr_33': np.full((2, 2), 100.0, dtype='float32'),
-        'thr_50': np.full((2, 2), np.nan, dtype='float32'),
-    }
+    rp = np.array(impact.RETURN_PERIODS, 'int32')
+    wind = xr.DataArray(
+        np.broadcast_to(
+            np.linspace(20.0, 40.0, rp.size, dtype='float32')[:, None, None], (rp.size, 2, 2)
+        ).copy(),
+        dims=('return_period', 'lat', 'lon'),
+        coords={'return_period': rp},
+    )
+    thr = xr.Dataset(
+        {
+            'thr_33': (('lat', 'lon'), np.full((2, 2), 100.0, dtype='float32')),
+            'thr_50': (('lat', 'lon'), np.full((2, 2), np.nan, dtype='float32')),
+        }
+    )
     p = score._period(wind, thr)
     assert score.check({'2000': p}) == []
 
-    bad_ead = {**p, 'ead': np.full((2, 2), 1.5, dtype='float32')}
+    bad_ead = p.assign(ead=(('lat', 'lon'), np.full((2, 2), 1.5, dtype='float32')))
     assert any('ead outside [0, 1]' in f for f in score.check({'2000': bad_ead}))
 
-    bad_inf = {**p, 'rp_exceed_50': np.full((2, 2), np.inf, dtype='float32')}
+    bad_inf = p.assign(rp_exceed_50=(('lat', 'lon'), np.full((2, 2), np.inf, dtype='float32')))
     assert any('rp_exceed_50 has infinite values' in f for f in score.check({'2000': bad_inf}))
 
 

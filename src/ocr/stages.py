@@ -66,6 +66,8 @@ class RiskSpec:
     score: Callable[..., None] | str | None = None
     # (out, **kwargs) -> parts not written yet; creates the store if missing.
     score_parts: Callable[..., list[str]] | None = None
+    # TIGER levels `score` reads, checked by `preflight`.
+    score_tiger: Sequence[RegionLevel] = ()
     # Class-code variables computed from a store level's other variables: name -> 'module:function'
     # that writes it into a level's zarr group. Score writes them on level 0, the pyramid on each
     # level it adds, and region stats skip them.
@@ -113,6 +115,7 @@ RISKS = {
         lod_carry=[(v, 'halffloat') for v in HURRICANE_EAD],
         crs='EPSG:4326',
         score='ocr.risks.hurricane.score:score',
+        score_tiger=(RegionLevel.NATION,),
     ),
 }
 
@@ -312,7 +315,7 @@ def preflight(
         'regions': (out.buildings, 'buildings'),
     }
     tiger = {
-        'score': [RegionLevel.NATION] if out.risk is Risk.HURRICANE else [],
+        'score': spec.score_tiger,
         'buildings': [] if kwargs.get('buildings', {}).get('blocks') else [RegionLevel.BLOCK],
         'regions': kwargs.get('regions', {}).get('levels', tuple(RegionLevel)),
     }

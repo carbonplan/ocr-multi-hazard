@@ -3,6 +3,7 @@
 from typing import Literal, get_args
 
 STORE = 'hurricane/meiler-et-al-2026/wind-hazard.icechunk'  # under the input prefix
+DRYAD_VERSION = 408938  # version of doi:10.5061/dryad.qfttdz0vz
 Metric = Literal['return_periods', 'exceedance_intensity']
 METRICS: tuple[Metric, ...] = get_args(Metric)
 Rep = Literal['points', 'raster']

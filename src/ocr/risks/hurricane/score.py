@@ -28,7 +28,6 @@ own, are dropped, with open water and Canada.
 """
 
 import io
-import warnings
 from typing import Literal
 
 import icechunk
@@ -38,16 +37,23 @@ import pyarrow.parquet as pq
 import shapely
 import xarray as xr
 import xproj  # noqa: F401 - registers the .proj accessor
-from rasterio.features import rasterize
-from rasterio.transform import from_origin
+from odc.geo.geom import Geometry
+from odc.geo.xr import rasterize
 from topozarr import attach_geozarr_metadata, recommend_encoding
 
 from ocr.buildings import CONUS
 from ocr.config import INPUT_PREFIX, TIGER_VINTAGE, OutputPaths, StorageConfig
 from ocr.regions import RegionLevel
 from ocr.risks.hurricane import impact
-from ocr.risks.hurricane.config import BANDS, GCMS, SCENARIOS, STORE, VARIANTS, group_name
-from ocr.risks.hurricane.etl.fetch import DRYAD_VERSION
+from ocr.risks.hurricane.config import (
+    BANDS,
+    DRYAD_VERSION,
+    GCMS,
+    SCENARIOS,
+    STORE,
+    VARIANTS,
+    group_name,
+)
 
 CRS = 'EPSG:4326'
 BBOX = CONUS.bbox  # lon/lat xmin, ymin, xmax, ymax of the grid
@@ -86,102 +92,68 @@ def _fine_axis(lo: float, hi: float, step: float) -> np.ndarray:
     return (np.arange(i0, i1) + 0.5) * step
 
 
-def _nest(coarse: np.ndarray, fine: np.ndarray) -> np.ndarray:
-    """Index into `coarse` (evenly spaced cell centres) of the cell holding each `fine` cell.
-    Raises unless every fine cell lies inside one coarse cell and the coarse axis covers them."""
-    step = (coarse[-1] - coarse[0]) / (coarse.size - 1)
-    if np.abs(np.diff(coarse) - step).max() > 1e-6 * abs(step):
-        raise ValueError('input coordinate is not evenly spaced')
-    half = abs(fine[1] - fine[0]) / 2
-    first = np.floor((fine - half - coarse[0]) / step + 0.5 + 1e-6)
-    last = np.floor((fine + half - coarse[0]) / step + 0.5 - 1e-6)
-    if (first != last).any():
-        raise ValueError('a grid cell straddles two input cells')
-    if first.min() < 0 or first.max() >= coarse.size:
-        raise ValueError(f'input axis [{coarse[0]}, {coarse[-1]}] does not cover the grid')
-    return first.astype(int)
-
-
-def _nearest(axis: np.ndarray, fine: np.ndarray) -> np.ndarray:
-    """Nearest index into evenly spaced `axis` for each `fine` cell centre; raises unless covered."""
-    step = (axis[-1] - axis[0]) / (axis.size - 1)
-    if np.abs(np.diff(axis) - step).max() > 1e-6 * abs(step):
-        raise ValueError('input coordinate is not evenly spaced')
-    idx = np.rint((fine - axis[0]) / step).astype(int)
-    lo, hi = min(axis[0], axis[-1]) - abs(step) / 2, max(axis[0], axis[-1]) + abs(step) / 2
-    if fine.min() < lo - 1e-6 or fine.max() > hi + 1e-6:
-        raise ValueError(f'input axis [{axis[0]}, {axis[-1]}] does not cover the grid')
-    return np.clip(idx, 0, axis.size - 1)
-
-
-def us_mask(cfg: StorageConfig, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+def us_mask(cfg: StorageConfig, lat: np.ndarray, lon: np.ndarray) -> xr.DataArray:
     """Cells of the (ascending lat, lon) grid touching the TIGER nation outline (CONUS)."""
     raw = obstore.get(cfg.object_store(), RegionLevel.NATION.key).bytes()
     geoms = shapely.from_wkb(pq.read_table(io.BytesIO(raw), columns=['geometry'])['geometry'])
-    res = lon[1] - lon[0]
-    north_up = rasterize(
-        geoms,
-        out_shape=(lat.size, lon.size),
-        transform=from_origin(lon[0] - res / 2, lat[-1] + res / 2, res, res),
-        all_touched=True,
-        fill=0,
-        default_value=1,
-        dtype='uint8',
+    grid = xr.Dataset(coords={'lat': lat, 'lon': lon}).odc.assign_crs(CRS).odc.geobox
+    mask = rasterize(Geometry(shapely.union_all(geoms), CRS), grid, all_touched=True)
+    return xr.DataArray(mask.values, dims=('lat', 'lon'), coords={'lat': lat, 'lon': lon})
+
+
+def _ead(wind: xr.DataArray, v_half: float) -> xr.DataArray:
+    w = wind.transpose('return_period', ...)
+    return xr.DataArray(
+        impact.ead(w.values, v_half).astype('float32'),
+        dims=w.dims[1:],
+        coords={d: w.coords[d] for d in w.dims[1:]},
     )
-    return north_up[::-1].astype(bool)
 
 
-def _median(a: np.ndarray, axis: int) -> np.ndarray:
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)  # all-NaN cells stay NaN
-        return np.nanmedian(a, axis=axis).astype('float32')
-
-
-def _period(wind: np.ndarray, thr: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """Every variable of one period on the input grid. `wind` is (return_period, [gcm,] lat, lon);
-    with a gcm axis, each variable is the median over it and the wind gets its GCM bounds."""
-    out = {
-        'wind_speed': wind,
-        'damage_fraction': impact.damage_fraction(wind).astype('float32'),
-        **{name: impact.ead(wind, v).astype('float32') for name, v in EADS.items()},
-        **{name: thr[band] for name, band in EXCEED.items()},
-    }
-    if wind.ndim == 3:
-        return out
+def _period(wind: xr.DataArray, thr: xr.Dataset) -> xr.Dataset:
+    """Every variable of one period on the input grid. `wind` has dims
+    (return_period, [gcm,] lat, lon); with a gcm dim, each variable is the median over it and the
+    wind gets its GCM bounds."""
+    ds = xr.Dataset(
+        {
+            'wind_speed': wind,
+            'damage_fraction': impact.damage_fraction(wind).astype('float32'),
+            **{name: _ead(wind, v) for name, v in EADS.items()},
+            **{name: thr[band] for name, band in EXCEED.items()},
+        }
+    )
+    if 'gcm' not in wind.dims:
+        return ds
     # Recurrence bands: a model covering the cell (`wind[0]` finite) with NaN recurrence never
     # reaches the threshold (annual exceedance rate 0, RP = inf). Take the median in rate space so
     # zero-exceedance models are counted rather than dropped, then invert back to return period.
-    covered = np.isfinite(wind[0])
+    covered = np.isfinite(wind.isel(return_period=0, drop=True))
     exceed = {}
     for name in EXCEED:
-        rp = out.pop(name)
-        rate = np.where(covered, np.float32(0.0), np.float32('nan'))
-        np.divide(np.float32(1.0), rp, out=rate, where=np.isfinite(rp) & (rp > 0))
-        med_rate = _median(rate, axis=0)
-        exceed[name] = np.divide(
-            np.float32(1.0),
-            med_rate,
-            out=np.full(med_rate.shape, np.float32('nan'), dtype='float32'),
-            where=med_rate > 0,
-        )
-    curves = {n: _median(out.pop(n), axis=1) for n in CURVES}
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)
-        bounds = {
-            'wind_speed_lower': np.nanmin(wind, axis=1),
-            'wind_speed_upper': np.nanmax(wind, axis=1),
-        }
-    return {**curves, **{n: _median(a, axis=0) for n, a in out.items()}, **exceed, **bounds}
+        rp = ds[name]
+        pos = np.isfinite(rp) & (rp > 0)
+        rate = (np.float32(1.0) / rp.where(pos)).fillna(np.float32(0.0)).where(covered)
+        med_rate = rate.median('gcm')
+        exceed[name] = (np.float32(1.0) / med_rate.where(med_rate > 0)).astype('float32')
+    med = ds.drop_vars(list(EXCEED)).median('gcm')
+    return med.assign(
+        **exceed,
+        wind_speed_lower=wind.min('gcm'),
+        wind_speed_upper=wind.max('gcm'),
+    )
 
 
 def read_inputs(
     cfg: StorageConfig, scenario: str, variant: str, lat: np.ndarray, lon: np.ndarray
-) -> tuple[dict[str, dict[str, np.ndarray]], dict]:
+) -> tuple[dict[str, xr.Dataset], dict]:
     """Per period, every variable on the (lat, lon) grid, NaN off the US; and provenance attrs."""
     repo = icechunk.Repository.open(cfg.icechunk_storage(f'{INPUT_PREFIX}/{STORE}'))
     snapshot = repo.lookup_branch('main')
     store = repo.readonly_session(snapshot_id=snapshot).store
     keep = us_mask(cfg, lat, lon)
+    rp = xr.DataArray(
+        np.array(impact.RETURN_PERIODS, 'int32'), dims='return_period', attrs={'units': 'yr'}
+    )
 
     def open_group(metric: str, era5: bool) -> xr.Dataset:
         # ERA5 uses the 1/20 deg raster groups (continuous across CONUS, no coastal or interior holes);
@@ -195,24 +167,39 @@ def read_inputs(
         era5 = period is None
         wind_ds = open_group('exceedance_intensity', era5)
         thr_ds = open_group('return_periods', era5)
-        index = _nearest if era5 else _nest
-        iy, ix = index(wind_ds.lat.values, lat), index(wind_ds.lon.values, lon)
         if not (
             np.array_equal(thr_ds.lat, wind_ds.lat) and np.array_equal(thr_ds.lon, wind_ds.lon)
         ):
             raise ValueError(f'{name}: return_periods and exceedance_intensity grids differ')
-        crop = {'lat': slice(iy.min(), iy.max() + 1), 'lon': slice(ix.min(), ix.max() + 1)}
-        sel = {} if period is None else {'scenario': scenario, 'period': period, 'variant': variant}
-        wind_ds, thr_ds = (ds.sel(sel).isel(crop) for ds in (wind_ds, thr_ds))
-        if period is not None:
-            wind_ds, thr_ds = (ds.transpose('gcm', 'lat', 'lon') for ds in (wind_ds, thr_ds))
-        wind = np.stack([wind_ds[b].values.astype('float32') for b in WIND])
-        thr = {b: thr_ds[b].values.astype('float32') for b in EXCEED.values()}
-        iy, ix = iy - iy.min(), ix - ix.min()
-        periods[name] = {
-            v: np.where(keep, a[..., iy[:, None], ix[None, :]], np.float32('nan'))
-            for v, a in _period(wind, thr).items()
+        res = abs(float(wind_ds.lat[1] - wind_ds.lat[0]))
+        # ERA5 takes the nearest 1/20 deg cell; GCM (1/12 deg) requires each 1/24 deg cell to lie
+        # strictly inside one coarse cell without straddling a boundary.
+        tol = (res / 2 if era5 else (res - STEP) / 2) + 1e-6
+        try:
+            wind_ds[['lat', 'lon']].sel(lat=lat, lon=lon, method='nearest', tolerance=tol)
+        except KeyError as exc:
+            raise ValueError(f'{name}: input grid does not match output grid ({exc})') from exc
+        sel = {} if era5 else {'scenario': scenario, 'period': period, 'variant': variant}
+        crop = {
+            'lat': slice(lat.min() - res, lat.max() + res),
+            'lon': slice(lon.min() - res, lon.max() + res),
         }
+        wind_ds, thr_ds = (
+            ds.sel(sel, drop=True).sel(crop).drop_vars('spatial_ref', errors='ignore').load()
+            for ds in (wind_ds, thr_ds)
+        )
+        wind = (
+            xr.concat([wind_ds[b] for b in WIND], dim=rp, combine_attrs='drop')
+            .transpose(..., 'lat', 'lon')
+            .astype('float32')
+        )
+        thr = thr_ds[list(EXCEED.values())].transpose(..., 'lat', 'lon').astype('float32')
+        periods[name] = (
+            _period(wind, thr)
+            .sel(lat=lat, lon=lon, method='nearest', tolerance=tol)
+            .assign_coords(lat=lat, lon=lon)
+            .where(keep)
+        )
     attrs = {
         'input_store': cfg.uri(f'{INPUT_PREFIX}/{STORE}'),
         'input_snapshot': snapshot,
@@ -221,62 +208,65 @@ def read_inputs(
     return periods, attrs
 
 
-def check(periods: dict[str, dict[str, np.ndarray]]) -> list[str]:
+def check(periods: dict[str, xr.Dataset]) -> list[str]:
     """Problems with the computed layers: ranges, return-period order, shared NaN masks, the
     ead and GCM envelopes, and recurrence bands inside the wind mask."""
     fails = []
-    for p, v in periods.items():
-        wind, dmg = v['wind_speed'], v['damage_fraction']
-        mask = np.isnan(wind[0])
-        if mask.all():
+    for p, ds in periods.items():
+        wind, dmg = ds['wind_speed'], ds['damage_fraction']
+        mask = wind.isel(return_period=0, drop=True).isnull()
+        if bool(mask.all()):
             fails.append(f'{p}: no cells with values')
             continue
-        for name, a in v.items():
-            if np.isinf(a).any():
+        for name, a in ds.data_vars.items():
+            if bool(np.isinf(a).any()):
                 fails.append(f'{p}: {name} has infinite values')
-        if (d := dmg[np.isfinite(dmg)]).size and (d.min() < 0 or d.max() > 1):
+        if bool(((dmg < 0) | (dmg > 1)).any()):
             fails.append(f'{p}: damage_fraction outside [0, 1]')
-        if (w := wind[np.isfinite(wind)]).size and (w.min() < 0 or w.max() >= impact.WIND_CAP):
+        if bool(((wind < 0) | (wind >= impact.WIND_CAP)).any()):
             fails.append(f'{p}: wind_speed outside [0, WIND_CAP {impact.WIND_CAP:g})')
         curves = [('damage_fraction', 1e-6), ('wind_speed', 1e-4)]
-        curves += [(n, 1e-4) for n in BOUNDS if n in v]
+        curves += [(n, 1e-4) for n in BOUNDS if n in ds]
         for name, tol in curves:
-            a = v[name]
-            if (drops := a[:-1] > a[1:] + tol).any():
+            a = ds[name]
+            drops = a.diff('return_period') < -tol
+            if bool(drops.any()):
                 fails.append(f'{p}: {name} falls with return period at {int(drops.sum())} cells')
-            if any(not np.array_equal(np.isnan(s), mask) for s in a):
+            if bool((a.isnull() != mask).any()):
                 fails.append(f'{p}: {name} NaN mask differs from wind_speed')
         for name in EADS:
-            e = v[name]
-            if not np.array_equal(np.isnan(e), mask):
+            e = ds[name]
+            if bool((e.isnull() != mask).any()):
                 fails.append(f'{p}: {name} NaN mask differs from wind_speed')
-            if (ef := e[np.isfinite(e)]).size and (ef.min() < 0 or ef.max() > 1):
+            if bool(((e < 0) | (e > 1)).any()):
                 fails.append(f'{p}: {name} outside [0, 1]')
-        if ((v['ead_lower'] > v['ead'] + 1e-9) | (v['ead'] > v['ead_upper'] + 1e-9)).any():
+        if bool(
+            ((ds['ead_lower'] > ds['ead'] + 1e-9) | (ds['ead'] > ds['ead_upper'] + 1e-9)).any()
+        ):
             fails.append(f'{p}: ead outside [ead_lower, ead_upper]')
-        if all(n in v for n in BOUNDS):
-            lo, hi = v['wind_speed_lower'], v['wind_speed_upper']
-            if ((lo > wind + 1e-4) | (wind > hi + 1e-4)).any():
+        if all(n in ds for n in BOUNDS):
+            lo, hi = ds['wind_speed_lower'], ds['wind_speed_upper']
+            if bool(((lo > wind + 1e-4) | (wind > hi + 1e-4)).any()):
                 fails.append(f'{p}: wind_speed outside its GCM bounds')
         for name in EXCEED:
-            a = v[name]
-            if (a[np.isfinite(a)] <= 0).any():
+            a = ds[name]
+            if bool((a <= 0).any()):
                 fails.append(f'{p}: {name} not positive')
-            if (np.isfinite(a) & mask).any():
+            if bool((np.isfinite(a) & mask).any()):
                 fails.append(f'{p}: {name} set outside the wind mask')
     return fails
 
 
-def _point_layers(periods: dict[str, dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
+def _point_layers(periods: dict[str, xr.Dataset]) -> dict[str, xr.DataArray]:
     """Every 2D layer for group "point", in order: per period, eads, recurrence bands, curves."""
     layers = {}
-    for p, v in periods.items():
+    for p, ds in periods.items():
         for name in (*EADS, *EXCEED):
-            layers[f'{name}_{p}'] = v[name]
+            layers[f'{name}_{p}'] = ds[name]
         for name in (*CURVES, *BOUNDS):
-            if name in v:
-                for t, a in zip(impact.RETURN_PERIODS, v[name]):
-                    layers[f'{name}_{p}_{t}'] = a
+            if name in ds:
+                for t in impact.RETURN_PERIODS:
+                    layers[f'{name}_{p}_{t}'] = ds[name].sel(return_period=t, drop=True)
     return layers
 
 
@@ -286,35 +276,23 @@ def _geo(ds: xr.Dataset) -> xr.Dataset:
     )
 
 
-def datasets(
-    periods: dict[str, dict[str, np.ndarray]], lat: np.ndarray, lon: np.ndarray, attrs: dict
-) -> tuple[xr.Dataset, xr.Dataset]:
+def datasets(periods: dict[str, xr.Dataset], attrs: dict) -> tuple[xr.Dataset, xr.Dataset]:
     """Groups "0" and "point" of the store."""
-    rp = xr.DataArray(np.array(impact.RETURN_PERIODS, 'int32'), dims='return_period')
-    coords = {'lat': lat, 'lon': lon, 'return_period': rp.assign_attrs(units='yr')}
-    data = {}
-    for p, v in periods.items():
-        for name in MAP:
-            dims = ('return_period', 'lat', 'lon') if name in CURVES else ('lat', 'lon')
-            data[f'{name}_{p}'] = (dims, v[name], ATTRS[name] | {'period': YEARS[p]})
-    base = _geo(xr.Dataset(data, coords=coords, attrs=attrs))
+    data = {
+        f'{name}_{p}': ds[name].assign_attrs(ATTRS[name] | {'period': YEARS[p]})
+        for p, ds in periods.items()
+        for name in MAP
+    }
+    base = _geo(xr.Dataset(data, attrs=attrs))
 
     layers = _point_layers(periods)
     names = list(layers)
-    point = _geo(
-        xr.Dataset(
-            {VALUES: (('layer', 'lat', 'lon'), np.stack(list(layers.values())))},
-            coords={
-                'lat': lat,
-                'lon': lon,
-                'layer': (
-                    'layer',
-                    np.arange(len(names), dtype='int16'),
-                    {'flag_values': list(range(len(names))), 'flag_meanings': ' '.join(names)},
-                ),
-            },
-        )
+    layer_coord = xr.DataArray(
+        np.arange(len(names), dtype='int16'),
+        dims='layer',
+        attrs={'flag_values': list(range(len(names))), 'flag_meanings': ' '.join(names)},
     )
+    point = _geo(xr.Dataset({VALUES: xr.concat(list(layers.values()), dim=layer_coord)}))
     return base, point
 
 
@@ -358,7 +336,7 @@ def score(
         'wind_cap': impact.WIND_CAP,
         **provenance,
     }
-    base, point = datasets(periods, lat, lon, attrs)
+    base, point = datasets(periods, attrs)
 
     repo = icechunk.Repository.create(cfg.icechunk_storage(out.store))
     session = repo.writable_session('main')
