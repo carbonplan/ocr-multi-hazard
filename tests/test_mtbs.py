@@ -1,13 +1,12 @@
 import json
-import zipfile
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
 
 import duckdb
 import geoparquet_lod
 import pytest
 
+from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
 from ocr.historic import mtbs
 
@@ -168,7 +167,7 @@ def test_ocr_version_marked_unknown_on_scm_fallback(monkeypatch, subtests):
         'scm_fallback': ('999', 'unknown (999)'),
     }
     for case, (version, expected) in versions.items():
-        monkeypatch.setattr(mtbs.importlib_metadata, 'version', lambda name, v=version: v)
+        monkeypatch.setattr('importlib.metadata.version', lambda name, v=version: v)
         with subtests.test(case=case):
             assert mtbs.ocr_version() == expected
 
@@ -197,20 +196,8 @@ def test_metadata_records_provenance():
 
 
 @pytest.fixture
-def shapefile_zip(con, tmp_path):
-    shp_dir = tmp_path / 'shp'
-    shp_dir.mkdir()
-    con.sql(
-        f"""
-        COPY (SELECT * FROM src) TO '{shp_dir}/mtbs_perims_DD.shp'
-        (FORMAT GDAL, DRIVER 'ESRI Shapefile')
-        """
-    )
-    zip_path = tmp_path / 'mtbs_perimeter_data.zip'
-    with zipfile.ZipFile(zip_path, 'w') as z:
-        for f in shp_dir.iterdir():
-            z.write(f, f.name)
-    return zip_path
+def shapefile_zip(con, zip_shapefile):
+    return zip_shapefile(con, mtbs.SHAPEFILE, 'mtbs_perimeter_data.zip')
 
 
 def test_write_local_builds_geoparquet_and_overviews_from_zipped_shapefile(shapefile_zip, tmp_path):
@@ -307,10 +294,12 @@ def test_main_mirrors_zip_after_build_and_never_overwrites_mirror(
     log = []
     monkeypatch.setattr(mtbs, 'download', download)
     monkeypatch.setattr(mtbs, 'write_local', write_local)
-    monkeypatch.setattr(mtbs, 'built_from_sha256', lambda key: built_sha)
+    monkeypatch.setattr(
+        mtbs, 'built_from_sha256', lambda key, field: {'mtbs_sha256': built_sha}[field]
+    )
     monkeypatch.setattr(mtbs.obstore, 'head', head)
     monkeypatch.setattr(mtbs.obstore, 'put', lambda store, key, path: log.append(key))
-    monkeypatch.setattr(mtbs, 'StorageConfig', lambda: SimpleNamespace(object_store=lambda: None))
+    monkeypatch.setattr(StorageConfig, 'object_store', lambda self: None)
 
     if build_fails:
         with pytest.raises(RuntimeError, match='boom'):

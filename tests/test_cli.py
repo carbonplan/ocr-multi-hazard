@@ -327,9 +327,8 @@ def test_downstream_util_kwargs_reach_task(monkeypatch: pytest.MonkeyPatch) -> N
     assert task.call_args.kwargs == {'tile_budgets': {4: 2000}}
 
 
-def test_missing_input_fails_before_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_missing_input_fails_before_run(monkeypatch: pytest.MonkeyPatch, local_root: Path) -> None:
     monkeypatch.setattr(cli, 'preflight', stages.preflight)
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
     task = MagicMock()
     monkeypatch.setitem(STAGES, 'buildings', task)
     args = ['stage', '--version', 'v2.0.0', 'flood', 'buildings']
@@ -338,10 +337,10 @@ def test_missing_input_fails_before_run(monkeypatch: pytest.MonkeyPatch, tmp_pat
     task.assert_not_called()
 
     # Once the flood store and TIGER blocks exist, buildings runs without score (pyramid skipped too).
-    blocks = tmp_path / RegionLevel.BLOCK.key
+    blocks = local_root / RegionLevel.BLOCK.key
     blocks.parent.mkdir(parents=True)
     blocks.touch()
-    store = tmp_path / 'output/flood/v2.0.0/store.icechunk'
+    store = local_root / 'output/flood/v2.0.0/store.icechunk'
     store.mkdir(parents=True)
     (store / 'repo').touch()
     assert CliRunner().invoke(cli.app, args).exit_code == 0

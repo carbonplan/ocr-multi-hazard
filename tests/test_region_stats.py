@@ -161,8 +161,10 @@ def test_bad_bins(bins: list[float]) -> None:
         Hist(['v'], bins)
 
 
-def test_write_regions(paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / 'store'
+def test_write_regions(
+    paths, tmp_path: Path, local_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = local_root
     levels = [RegionLevel.BLOCK, RegionLevel.COUNTY, RegionLevel.NATION]
     for level, src in zip(
         levels, [paths['blocks'], paths['counties'], paths['nation']], strict=True
@@ -172,7 +174,6 @@ def test_write_regions(paths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         shutil.copy(src, dst)
     (root / 'output/flood/v2.0.0/vector').mkdir(parents=True)
     shutil.copy(paths['buildings'], root / 'output/flood/v2.0.0/vector/buildings.geoparquet')
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(root))
     monkeypatch.setitem(RISKS, Risk.FLOOD, RiskSpec(HISTS, 'true', []))
     # temp_dir is used: a missing one fails, an existing one is left empty.
     with pytest.raises(FileNotFoundError):
@@ -242,7 +243,7 @@ def _page_first_rows(path: Path, column: str) -> list[int]:
     raise KeyError(column)
 
 
-def test_write_level_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_write_level_pages(tmp_path: Path, local_root: Path) -> None:
     # 70 blocks in one county: 32 rows per page, so pages start at rows 0, 32, 64 in every column.
     src = tmp_path / 'blocks.parquet'
     with duckdb_connect() as con:
@@ -253,9 +254,8 @@ def test_write_level_pages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
                 FROM range(70) t(i) ORDER BY random()))
             TO '{src}' (FORMAT parquet)
         """)
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path / 'store'))
     write_level(src, RegionLevel.BLOCK, 'regions')
-    out = tmp_path / 'store/regions/blocks/state_fips=06/county_fips=037/data.geoparquet'
+    out = local_root / 'regions/blocks/state_fips=06/county_fips=037/data.geoparquet'
     geoids = pq.read_table(out, columns=['GEOID'])['GEOID'].to_pylist()
     assert len(geoids) == 70 and geoids == sorted(geoids)
     for column in ['GEOID', 'building_count', 'bbox.xmin', 'geometry']:

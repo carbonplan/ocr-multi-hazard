@@ -10,7 +10,7 @@ import xarray as xr
 import zarr
 
 from ocr import stages
-from ocr.config import OutputPaths, Risk, StorageConfig
+from ocr.config import OutputPaths, Risk, open_store
 from ocr.risks.flood import refit
 from ocr.risks.flood.refit import CONTRIBUTION, DOMINANT, FDP, POINT, RUNS, SE, VALUES, score
 
@@ -77,9 +77,8 @@ def _write_run(root: Path, sheds=SHEDS, baselines=BASELINES, disjoint: bool = Tr
 
 
 @pytest.fixture
-def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv('OCR_STORAGE_LOCAL_ROOT', str(tmp_path))
-    return tmp_path
+def root(local_root: Path) -> Path:
+    return local_root
 
 
 def _score() -> None:
@@ -95,8 +94,7 @@ def test_score_reads_only_the_hucs_given(root: Path) -> None:
 
 
 def _open(group: str = '0') -> xr.Dataset:
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-    session = repo.readonly_session('main')
+    session = open_store(OUT).readonly_session('main')
     return xr.open_zarr(session.store, group=group, consolidated=False, chunks=None)
 
 
@@ -170,8 +168,7 @@ def test_score_spans_many_shards(root: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 def _open_raw() -> zarr.Group:
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-    return zarr.open_group(repo.readonly_session('main').store, path='0', mode='r')
+    return zarr.open_group(open_store(OUT).readonly_session('main').store, path='0', mode='r')
 
 
 def _mosaic(root: Path, name: str, packed: bool = False) -> np.ndarray:
@@ -217,8 +214,7 @@ def test_score_reports_every_problem_before_committing(root: Path) -> None:
     assert 'HUC 03: fdp_se outside' in str(err.value)
     assert 'HUC 05: fdp overlaps' in str(err.value)
     assert 'HUC 03: baseline + contributions off fdp' in str(err.value)
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-    assert len(list(repo.ancestry(branch='main'))) == 1
+    assert len(list(open_store(OUT).ancestry(branch='main'))) == 1
 
 
 def test_score_reports_a_watershed_wholly_overlapped(root: Path) -> None:
@@ -244,8 +240,7 @@ def test_score_checks_the_sum_identity(root: Path) -> None:
     with pytest.raises(ValueError, match='HUC 05: baseline \\+ contributions off fdp'):
         _score()
     # nothing committed
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-    assert len(list(repo.ancestry(branch='main'))) == 1
+    assert len(list(open_store(OUT).ancestry(branch='main'))) == 1
 
 
 def test_off_lattice_watershed_fails(root: Path) -> None:
@@ -272,8 +267,7 @@ def test_pyramid_stage_on_refit_store(root: Path) -> None:
     _write_run(root)
     _score()
     stages.pyramid(stages.RISKS[Risk.FLOOD], OUT, overwrite=True, levels=3)
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-    session = repo.readonly_session('main')
+    session = open_store(OUT).readonly_session('main')
     level1 = xr.open_zarr(session.store, group='1', consolidated=False, chunks=None)
     assert POINT in zarr.open_group(session.store, mode='r')  # overwrite drops levels only
     assert dict(level1.sizes) == {'driver': 3, 'y': 32, 'x': 48}
@@ -294,8 +288,7 @@ def test_pyramid_levels_stay_packed(root: Path) -> None:
     _write_run(root)
     _score()
     stages.pyramid(stages.RISKS[Risk.FLOOD], OUT, overwrite=True, levels=3)
-    repo = icechunk.Repository.open(StorageConfig().icechunk_storage(OUT.store))
-    session = repo.readonly_session('main')
+    session = open_store(OUT).readonly_session('main')
     for level in ('1', '2'):
         group = zarr.open_group(session.store, path=level, mode='r')
         for v in (FDP, SE, CONTRIBUTION):

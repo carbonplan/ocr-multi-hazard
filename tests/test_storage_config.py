@@ -44,3 +44,11 @@ def test_good_prefix(prefix: str):
 def test_bad_risk():
     with pytest.raises(ValueError):
         OutputPaths('avalanche', 'v2.0.0')
+
+
+def test_exists(local_root: Path):
+    assert not StorageConfig().exists('a/x')
+    (local_root / 'a').mkdir(parents=True)
+    (local_root / 'a/x').touch()
+    assert StorageConfig().exists('a/x')
+    assert not StorageConfig().exists('a')  # a prefix is not an object
