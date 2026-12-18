@@ -1,0 +1,27 @@
+# Full hurricane deploy on Coiled: `pixi run hurricane-all`. score applies the NA2 impact function to the CHAZ wind hazard maps (`ocr.risks.hurricane.score`).
+risk = "hurricane"
+version = "v2.0.0"
+stages = ["score", "pyramid", "buildings", "regions"]
+coiled = true
+
+[kwargs.score]  # ERA5, and the six-GCM median of these
+scenario = "ssp370"
+variant = "CRH"
+
+[job.score]  # one task, which runs on the scheduler VM; JOBS.score is sized for fire's regions
+vm_type = ["r8g.large"]
+scheduler_vm_type = ["r8g.large"]
+spot_policy = "on-demand"
+
+[kwargs.pyramid]
+x_dim = "lon"
+y_dim = "lat"
+levels = "auto"
+
+[kwargs.buildings]
+point_strategy = "ST_Centroid"
+
+[job.regions]  # 27 columns fill r8g.4xlarge's 200 GiB EBS temp disk during blocks; r8gd puts /scratch/batch on NVMe
+vm_type = ["r8gd.8xlarge"]
+disk_size = "50 GiB"
+env = { TMPDIR = "/scratch/batch" }

@@ -31,7 +31,7 @@ from ocr.risks.hurricane.config import METRICS, Metric
 RAW_PREFIX = f'{INPUT_PREFIX}/hurricane/raw/meiler-et-al-2026'
 EXPLORE_PREFIX = 'ocr-explore/CHAZ'
 
-# Dryad file ids for dataset version 408938 (doi:10.5061/dryad.qfttdz0vz).
+# Dryad file ids for config.DRYAD_VERSION of doi:10.5061/dryad.qfttdz0vz.
 FILES: dict[Metric, int] = {
     'exceedance_intensity': 4471224,
     'return_periods': 4471225,

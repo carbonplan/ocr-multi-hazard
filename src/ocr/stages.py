@@ -1,6 +1,7 @@
 """Per-risk output settings and the shared stages: score, pyramid, buildings, regions."""
 
 import importlib
+import json
 import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -32,6 +33,11 @@ FIRE_RPS_BINS = (0.01, 0.02, 0.035, 0.06, 0.1, 0.2, 0.5, 1, 3, 100)
 FIRE_BP_BINS = tuple(b / 100 for b in FIRE_RPS_BINS)
 # fdp is a 0-1 probability (sampled 2026-10-30: continuous, no zeros, ~1/3 of cells at 1).
 FLOOD_FDP_BINS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+# ead is a fraction per year; bins fit on CONUS buildings (ead_2000) so score 0..10 building shares
+# decrease monotonically (same method as fire's score-bins.ipynb).
+HURRICANE_EAD_BINS_PCT = (0.008, 0.02, 0.035, 0.06, 0.12, 0.17, 0.21, 0.25, 0.28, 100)
+HURRICANE_EAD_BINS = tuple(b / 100 for b in HURRICANE_EAD_BINS_PCT)
+HURRICANE_EAD = ('ead_2000', 'ead_2050', 'ead_2090')
 
 
 def positive(*cols: str) -> str:
@@ -59,6 +65,8 @@ class RiskSpec:
     score: Callable[..., None] | str | None = None
     # (out, **kwargs) -> parts not written yet; creates the store if missing.
     score_parts: Callable[..., list[str]] | None = None
+    # TIGER levels `score` reads, checked by `preflight`.
+    score_tiger: Sequence[RegionLevel] = ()
     # Class-code variables computed from a store level's other variables: name -> 'module:function'
     # that writes it into a level's zarr group. Score writes them on level 0, the pyramid on each
     # level it adds, and region stats skip them.
@@ -99,8 +107,15 @@ RISKS = {
         score='ocr.risks.flood.refit:score',
         derived={'dominant_driver': 'ocr.risks.flood.refit:write_dominant'},
     ),
-    # TODO: hurricane bins, shown predicate and carried columns; empty hists write building_count only.
-    Risk.HURRICANE: RiskSpec(hists=[], lod_shown='true', lod_carry=[]),
+    Risk.HURRICANE: RiskSpec(
+        hists=[Hist(HURRICANE_EAD, HURRICANE_EAD_BINS)],
+        # ERA5 covers fewer cells than the GCMs: show a building with loss in any period.
+        lod_shown=' OR '.join(f'({positive(c)})' for c in HURRICANE_EAD),
+        lod_carry=[(v, 'halffloat') for v in HURRICANE_EAD],
+        crs='EPSG:4326',
+        score='ocr.risks.hurricane.score:score',
+        score_tiger=(RegionLevel.NATION,),
+    ),
 }
 
 
@@ -139,7 +154,12 @@ def write_buildings(
             out.buildings,
             shown=h.lod_shown,
             carry=h.lod_carry,
-            metadata={'version': f'v{out.version}'},
+            metadata={
+                'version': f'v{out.version}',
+                'bins': json.dumps(
+                    {v: list(hist.bins) for hist in h.hists for v in hist.variables}
+                ),
+            },
             temp_dir=tmp,
             **lod_kwargs,
         )
@@ -286,6 +306,7 @@ def preflight(
         'regions': (out.buildings, 'buildings'),
     }
     tiger = {
+        'score': spec.score_tiger,
         'buildings': [] if kwargs.get('buildings', {}).get('blocks') else [RegionLevel.BLOCK],
         'regions': kwargs.get('regions', {}).get('levels', tuple(RegionLevel)),
     }

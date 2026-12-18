@@ -11,7 +11,7 @@ ocean) to the nearest GRIDS node; 'raster' reads the published 0.05 deg interpol
 
 Each run writes an empty template, then fills it one shard block at a time, in one commit. An
 existing group raises unless --overwrite, which replaces that group only. All groups share one
-repo, so run them one after another: `pixi run hurricane-all` builds every group in sequence.
+repo, so run them one after another: `pixi run hurricane-inputs` builds every group in sequence.
     pixi run hurricane-etl --metric return_periods [--representation raster] [--source era5] [--prefix scratch/<you>] [--overwrite]
 On Coiled: coiled batch run --vm-type r8g.2xlarge --arm --tag Project=OCR -- python -m ocr.risks.hurricane.etl.chaz --metric exceedance_intensity
 """
