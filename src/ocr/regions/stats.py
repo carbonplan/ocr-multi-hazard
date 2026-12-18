@@ -28,8 +28,8 @@ class Hist:
             raise ValueError(f'bins must be finite and > 0: {self.bins}')
 
 
-# Building columns that are not values to summarise: ids, geometry and geoparquet-lod's map columns.
-NOT_VALUES = ('id', 'GEOID', 'geometry', 'bbox', 'lod', 'hilbert')
+# Building columns that are not values to summarise: ids, geometry and tiled-geoparquet's map columns.
+NOT_VALUES = ('id', 'GEOID', 'geometry', 'bbox', 'lod', 'lod_attributes', 'hilbert')
 
 
 def _hist_sql(var: str, bins: Sequence[float]) -> str:

@@ -1,7 +1,7 @@
 """Building GeoParquet for analysis and the map in one file.
 
 The output is GeoParquet with every source column and the original geometry, plus
-geoparquet-lod overviews: per-zoom simplified copies, Hilbert order and a spatial index,
+tiled-geoparquet overviews: per-zoom simplified copies, Hilbert order and a spatial index,
 which a browser reads as map tiles without PMTiles.
 """
 
@@ -10,7 +10,15 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import obstore
-from geoparquet_lod import chain, combine, density_budget, drop_smallest, only, tiny_polygons, write
+from tiled_geoparquet import (
+    chain,
+    combine,
+    density_budget,
+    drop_smallest,
+    only,
+    tiny_polygons,
+    write,
+)
 
 from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
@@ -93,16 +101,17 @@ def write_buildings_lod(
     (name, Arrow type) pair such as ('rps_2011', 'halffloat'). `temp_dir` holds the local files (on
     Coiled, a large volume). The rest are the thinning knobs.
     """
-    # TODO: geoparquet-lod's write() needs `src` as a parquet path: it reads it several times (schema,
+    # TODO: tiled-geoparquet's write() needs `src` as a parquet path: it reads it several times (schema,
     # geometry sample, validity counts, Hilbert sort pass), so `write_buildings` stages a temp file;
     # drop it if upstream accepts a re-runnable query or an Arrow RecordBatchReader it spills itself.
     with tempfile.TemporaryDirectory(dir=temp_dir) as tmp, duckdb_connect() as con:
         meta = kv_metadata(con, str(src)) | dict(metadata or {})
         rel = con.sql('SELECT * FROM read_parquet($p)', params={'p': str(src)})
-        if 'lod' in rel.columns:
-            # Our own output: the writer refuses its lod/hilbert columns, so rerun from the rest.
+        generated = [c for c in ('lod', 'lod_attributes', 'hilbert') if c in rel.columns]
+        if generated:
+            # Our own output: the writer refuses its own columns, so rerun from the rest.
             src = Path(tmp) / 'src.parquet'
-            write_relation(rel.select('* EXCLUDE (lod, hilbert)'), meta, src)
+            write_relation(rel.select(f'* EXCLUDE ({", ".join(generated)})'), meta, src)
         out = Path(tmp) / 'buildings.parquet'
         write(
             str(src),
@@ -110,7 +119,7 @@ def write_buildings_lod(
             thinning=display_thinning(
                 shown, tile_budgets, polygons_from, polygon_tile_bytes, every_from
             ),
-            carry=list(carry),
+            attributes=list(carry),
             zooms=list(range(complete_zoom + 1)),
             complete_from=complete_zoom,
             placeholder_pixels=placeholder_pixels,

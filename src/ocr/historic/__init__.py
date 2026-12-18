@@ -26,7 +26,7 @@ def source_date(last_modified: str | None, *, today: date | None = None) -> date
 
 
 def ocr_version() -> str:
-    """The ocr version, whose commit also pins geoparquet-lod in pyproject.toml."""
+    """The ocr version, whose commit also pins tiled-geoparquet in pyproject.toml."""
     version = importlib_metadata.version('ocr')
     return f'unknown ({version})' if version == SCM_FALLBACK_VERSION else version
 

@@ -18,8 +18,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 import duckdb
-import geoparquet_lod
 import obstore
+import tiled_geoparquet
 import typer
 
 from ocr.buildings import CONUS
@@ -38,10 +38,10 @@ LICENSE = 'Public domain (US Government work)'
 # Past z11 the writer makes millions of copies of polygons that straddle tile edges.
 ZOOMS = list(range(12))
 # Zoom from which every row is shown, whatever the thinning says. 4 is what 'auto' picked on the real data, but
-# only an explicit int forces it. geoparquet-lod doesn't record it, so processing_metadata does.
+# only an explicit int forces it. tiled-geoparquet doesn't record it, so processing_metadata does.
 COMPLETE_FROM = 4
 # tippecanoe's --drop-smallest-as-needed, which the old PMTiles pipeline used. Swap it here.
-THINNING = geoparquet_lod.drop_smallest()
+THINNING = tiled_geoparquet.drop_smallest()
 # Fields copied into the overviews for styling; the web reads the rest from the rows.
 CARRY = ['year']
 # 1e-6 degrees is ~0.1 m.
@@ -72,7 +72,7 @@ def source_metadata(
 
 
 def processing_metadata() -> dict[str, str]:
-    """What shaped the output that geoparquet-lod doesn't already record (it writes zooms, carried fields and thinning)."""
+    """What shaped the output that tiled-geoparquet doesn't already record (it writes zooms, carried fields and thinning)."""
     return {
         'mtbs_ocr_version': ocr_version(),
         'mtbs_simplify_tolerance': str(SIMPLIFY_TOLERANCE),
@@ -125,15 +125,15 @@ def write_local(
     out = out_dir / 'mtbs_perims.parquet'
     meta = processing_metadata() | dict(metadata or {})
     with tempfile.TemporaryDirectory(dir=temp_dir) as tmp, duckdb_connect() as con:
-        # geoparquet-lod reads its source several times, so it needs a file, not a stream.
+        # tiled-geoparquet reads its source several times, so it needs a file, not a stream.
         staged = Path(tmp) / 'perims.parquet'
         write_relation(perimeters(con, shapefile_source(zip_path)), meta, staged)
-        geoparquet_lod.write(
+        tiled_geoparquet.write(
             str(staged),
             out,
             zooms=ZOOMS,
             thinning=THINNING,
-            carry=CARRY,
+            attributes=CARRY,
             complete_from=COMPLETE_FROM,
             metadata=meta,
             temp_dir=tmp,

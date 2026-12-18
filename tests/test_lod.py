@@ -5,7 +5,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import shapely
-from geoparquet_lod import validate
+from tiled_geoparquet import validate
 
 from ocr.lod import COMPLETE_ZOOM, EVERY_FROM_ZOOM, POLYGONS_FROM_ZOOM, write_buildings_lod
 from ocr.stages import RISKS
@@ -63,11 +63,11 @@ def test_buildings_lod_keeps_every_building(buildings, local_root):
     lod = json.loads(out.schema_arrow.metadata[b'geo'])['lod_columns']
     assert max(lod['zooms']) == COMPLETE_ZOOM
     # tiles carry half precision; the source columns keep theirs
-    assert lod['attributes'] == [
-        {'name': 'rps_2011', 'type': 'halffloat'},
-        {'name': 'rps_2047', 'type': 'halffloat'},
-        {'name': 'bp_2011', 'type': 'halffloat'},
-        {'name': 'bp_2047', 'type': 'halffloat'},
+    assert [(a['name'], a['type']) for a in lod['attributes']] == [
+        ('rps_2011', 'halffloat'),
+        ('rps_2047', 'halffloat'),
+        ('bp_2011', 'halffloat'),
+        ('bp_2047', 'halffloat'),
     ]
     assert out.schema_arrow.field('rps_2011').type == src.schema.field('rps_2011').type
     t = pq.read_table(dest, columns=['rps_2011', 'rps_2047', 'lod'])

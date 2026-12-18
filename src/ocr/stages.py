@@ -1,6 +1,7 @@
 """Per-risk output settings and the shared stages: score, pyramid, buildings, regions."""
 
 import importlib
+import json
 import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -30,7 +31,7 @@ FIRE_RPS_BINS = (0.01, 0.02, 0.035, 0.06, 0.1, 0.2, 0.5, 1, 3, 100)
 # 0.001 (bp_2011 p50 0.004, p99 0.046; bp_2047 p50 0.006, p99 0.105). Candidate from those:
 # (0.0005, 0.001, 0.0015, 0.0025, 0.004, 0.006, 0.01, 0.02, 0.05, 1).
 FIRE_BP_BINS = tuple(b / 100 for b in FIRE_RPS_BINS)
-# fdp is a 0-1 probability (sampled 2026-10-30: continuous, no zeros, ~1/3 of cells at 1).
+# fdp is a 0-1 probability (continuous, no zeros), in even 10% bins.
 FLOOD_FDP_BINS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
 
 
@@ -90,7 +91,6 @@ RISKS = {
         score=fire_score.write_region,
         score_parts=fire_score.parts,
     ),
-    # ponytail: even 0.1 bins from six city windows; revisit with a CONUS quantile pass (in-region Coiled).
     Risk.FLOOD: RiskSpec(
         hists=[Hist(['fdp'], FLOOD_FDP_BINS)],
         lod_shown=positive('fdp'),
@@ -123,7 +123,7 @@ def write_buildings(
     """
     h = RISKS[out.risk]
     with tempfile.TemporaryDirectory(dir=temp_dir) as tmp:
-        # geoparquet-lod reads its source several times, so sampling stages a local file.
+        # tiled-geoparquet reads its source several times, so sampling stages a local file.
         src = Path(tmp) / 'buildings.parquet'
         sample_buildings(
             ds,
@@ -139,7 +139,12 @@ def write_buildings(
             out.buildings,
             shown=h.lod_shown,
             carry=h.lod_carry,
-            metadata={'version': f'v{out.version}'},
+            metadata={
+                'version': f'v{out.version}',
+                'bins': json.dumps(
+                    {v: list(hist.bins) for hist in h.hists for v in hist.variables}
+                ),
+            },
             temp_dir=tmp,
             **lod_kwargs,
         )

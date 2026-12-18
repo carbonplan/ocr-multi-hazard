@@ -13,7 +13,7 @@ Storms start at FIRST_SEASON, the season NHC best tracks began carrying wind rad
 segments lack them, so their R34 would be a typical size for their category, not a record of where their
 winds reached, and the storms matched at a point would rest on guesses.
 
-The file has no overviews. At ~270 KB it is read whole once by the geoparquet-lod reader, which draws every
+The file has no overviews. At ~270 KB it is read whole once by the tiled-geoparquet reader, which draws every
 zoom from the segments themselves. Rows are in one row group, sorted by storm and time, so each storm's
 segments sit together and its attributes compress to almost nothing.
 

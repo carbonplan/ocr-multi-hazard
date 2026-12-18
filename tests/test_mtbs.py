@@ -3,8 +3,8 @@ from datetime import date
 from pathlib import Path
 
 import duckdb
-import geoparquet_lod
 import pytest
+import tiled_geoparquet
 
 from ocr.config import StorageConfig
 from ocr.duck import duckdb_connect
@@ -221,7 +221,7 @@ def test_write_local_builds_geoparquet_and_overviews_from_zipped_shapefile(shape
 
     assert ids == sorted(['normal', 'bowtie', 'dup_parts', 'spike', 'densified', 'straddles_edge'])
     assert n_lod == 6
-    lod_meta = json.loads(kv['geo'])[geoparquet_lod.LOD_KEY]
+    lod_meta = json.loads(kv['geo'])[tiled_geoparquet.LOD_KEY]
     assert {t for (t,) in types} <= {'POLYGON', 'MULTIPOLYGON'}
     assert kv['mtbs_sha256'] == 'deadbeef'
     assert {k: v for k, v in kv.items() if k.startswith('mtbs_') and k != 'mtbs_sha256'} == {

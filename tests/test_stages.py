@@ -10,8 +10,8 @@ import pyarrow.parquet as pq
 import pytest
 import shapely
 import xarray as xr
-from geoparquet_lod import validate
 from pydantic import ValidationError
+from tiled_geoparquet import validate
 
 from ocr import stages
 from ocr.config import OutputPaths, Risk, StorageConfig
@@ -101,6 +101,9 @@ def test_write_buildings_then_regions(inputs, local_root: Path) -> None:
     meta = pq.read_schema(buildings).metadata
     assert meta[b'dataset_title'] == b'fire' and b'tiger_vintage' in meta and b'notice' in meta
     assert meta[b'version'] == b'v2.0.0'
+    assert json.loads(meta[b'bins']) == {
+        v: list(h.bins) for h in RISKS[Risk.FIRE].hists for v in h.variables
+    }
 
     write_regions(OUT, [RegionLevel.BLOCK])
     files = list((root / 'output/fire/v2.0.0/vector/regions').rglob('*.geoparquet'))
@@ -115,6 +118,7 @@ def test_write_buildings_then_regions(inputs, local_root: Path) -> None:
         schema = pq.read_schema(f)
         geo = json.loads(schema.metadata[b'geo'])
         assert 'lod_columns' not in geo  # LOD info stays in the buildings file
+        assert b'lod_spatial_index' not in schema.metadata
         assert b'notice' in schema.metadata and schema.metadata[b'version'] == b'v2.0.0'
         assert {'rps_2011_mean', 'rps_2011_median', 'rps_2011_hist'} <= set(schema.names)
 

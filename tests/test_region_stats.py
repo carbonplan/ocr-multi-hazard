@@ -229,9 +229,9 @@ def test_nation_sql_dissolves(tmp_path: Path) -> None:
 
 def _page_first_rows(path: Path, column: str) -> list[int]:
     """First row of each page of `column` in row group 0, from the offset index."""
-    # pyarrow doesn't expose the offset index; geoparquet-lod's Thrift reader does (pinned git rev).
-    # TODO: _compact is private to geoparquet-lod; ask upstream to expose an offset index reader and switch to it.
-    from geoparquet_lod._compact import get, loads
+    # pyarrow doesn't expose the offset index; tiled-geoparquet's Thrift reader does.
+    # TODO: _compact is private to tiled-geoparquet; ask upstream to expose an offset index reader and switch to it.
+    from tiled_geoparquet._compact import get, loads
 
     data = path.read_bytes()
     footer = int.from_bytes(data[-8:-4], 'little')
